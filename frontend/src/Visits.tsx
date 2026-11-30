@@ -1,3 +1,4 @@
+import { t, message, locale } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, Check, CircleAlert, LoaderCircle, Plus, Save } from 'lucide-react'
 import { api, ApiError, type Patient, type User, type Visit } from './api'
@@ -45,20 +46,20 @@ function VisitForm({ visit, busy, onSubmit, onCancel }: {
   }
 
   return (
-    <form ref={formRef} onSubmit={submit} aria-label={visit ? `Update status for visit ${visit.id}` : 'Add visit'} className="space-y-4 rounded-md border border-teal-200 bg-white p-3.5">
-      <h4 className="text-sm font-semibold text-[#18302e]">{visit ? 'Update visit status' : 'Add visit'}</h4>
+    <form ref={formRef} onSubmit={submit} aria-label={visit ? t('Update status for visit {id}', { id: visit.id }) : t("Add visit")} className="space-y-4 rounded-md border border-teal-200 bg-white p-3.5">
+      <h4 className="text-sm font-semibold text-[#18302e]">{visit ? t("Update visit status") : t("Add visit")}</h4>
       <fieldset disabled={busy} className="space-y-4">
         {!visit && <>
-          <label className="block text-sm font-medium">Visit date and time<input className="field mt-1.5" type="datetime-local" required value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} aria-describedby="visit-timezone" /></label>
-          <p id="visit-timezone" className="text-xs text-slate-500">Enter your local time ({timezone}). Saved visits display in clinic time (Eastern).</p>
-          <label className="block text-sm font-medium">Reason for visit<input className="field mt-1.5" required maxLength={200} placeholder="e.g. Bloodwork or routine checkup" value={reason} onChange={e => setReason(e.target.value)} /></label>
+          <label className="block text-sm font-medium">{t("Visit date and time")}<input className="field mt-1.5" type="datetime-local" required value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} aria-describedby="visit-timezone" /></label>
+          <p id="visit-timezone" className="text-xs text-slate-500">{t("Enter your local time ({timezone}). Saved visits display in clinic time (Eastern).", { timezone })}</p>
+          <label className="block text-sm font-medium">{t("Reason for visit")}<input className="field mt-1.5" required maxLength={200} placeholder={t("e.g. Bloodwork or routine checkup")} value={reason} onChange={e => setReason(e.target.value)} /></label>
         </>}
-        <label className="block text-sm font-medium">Visit status<select className="field mt-1.5" value={status} onChange={e => setStatus(e.target.value as Visit['status'])}>{STATUSES.map(value => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label>
+        <label className="block text-sm font-medium">{t("Visit status")}<select className="field mt-1.5" value={status} onChange={e => setStatus(e.target.value as Visit['status'])}>{STATUSES.map(value => <option key={value} value={value}>{t(titleCase(value))}</option>)}</select></label>
       </fieldset>
-      {error && <p role="alert" className="text-sm text-rose-800">{error}</p>}
+      {error && <p role="alert" className="text-sm text-rose-800">{message(error)}</p>}
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
-        <button type="button" disabled={busy} className={secondaryButton} onClick={onCancel}>Cancel</button>
-        <button type="submit" disabled={busy || (!!visit && status === visit.status)} className="primary-button">{busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}{busy ? 'Saving…' : visit ? 'Save status' : 'Create visit'}</button>
+        <button type="button" disabled={busy} className={secondaryButton} onClick={onCancel}>{t("Cancel")}</button>
+        <button type="submit" disabled={busy || (!!visit && status === visit.status)} className="primary-button">{busy ? <LoaderCircle size={16} className="animate-spin" aria-hidden="true" /> : <Save size={16} aria-hidden="true" />}{busy ? t("Saving…") : visit ? t("Save status") : t("Create visit")}</button>
       </div>
     </form>
   )
@@ -95,12 +96,12 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
     try {
       const saved = editor === 'new' ? await api.createVisit(patient.id, values) : await api.updateVisitStatus(patient.id, editor, values.status)
       onSaved(saved)
-      setNotice(editor === 'new' ? 'Visit created successfully.' : 'Visit status updated successfully.')
+      setNotice(editor === 'new' ? "Visit created successfully." : "Visit status updated successfully.")
       finish()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onExpired()
-      else if (cause instanceof ApiError && cause.status === 403) onAccessLost('This patient is no longer assigned to you. Visit changes were not saved.')
-      else setError(cause instanceof Error ? cause.message : 'Unable to save visit. Please try again.')
+      else if (cause instanceof ApiError && cause.status === 403) onAccessLost("This patient is no longer assigned to you. Visit changes were not saved.")
+      else setError(cause instanceof Error ? cause.message : "Unable to save visit. Please try again.")
     } finally {
       submitting.current = false
       onBusy(false)
@@ -110,11 +111,11 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
   return (
     <section ref={sectionRef} aria-labelledby="visits-heading" className="px-5 py-6 sm:px-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-2"><h3 id="visits-heading" tabIndex={-1} className="text-sm font-semibold text-[#18302e]">Visits</h3><span className="text-xs text-slate-500">{visits.length} total</span></div>
-        {canManage && <button type="button" disabled={busy || editor !== null} className={secondaryButton} onClick={() => { setEditor('new'); setNotice(''); setError('') }}><Plus size={15} aria-hidden="true" />Add visit</button>}
+        <div className="flex items-baseline gap-2"><h3 id="visits-heading" tabIndex={-1} className="text-sm font-semibold text-[#18302e]">{t("Visits")}</h3><span className="text-xs text-slate-500">{visits.length} {t("total")}</span></div>
+        {canManage && <button type="button" disabled={busy || editor !== null} className={secondaryButton} onClick={() => { setEditor('new'); setNotice(''); setError('') }}><Plus size={15} aria-hidden="true" />{t("Add visit")}</button>}
       </div>
-      {notice && <p role="status" className="mb-4 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><Check size={16} aria-hidden="true" />{notice}</p>}
-      {error && <p role="alert" className="mb-4 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{error}</p>}
+      {notice && <p role="status" className="mb-4 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><Check size={16} aria-hidden="true" />{message(notice)}</p>}
+      {error && <p role="alert" className="mb-4 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={16} aria-hidden="true" className="mt-0.5 shrink-0" />{message(error)}</p>}
       {editor === 'new' && canManage && <div className="mb-5"><VisitForm visit={null} busy={busy} onSubmit={save} onCancel={() => { setError(''); finish() }} /></div>}
       {visits.length ? <ol className="relative before:absolute before:bottom-2 before:left-[4.5px] before:top-2 before:w-px before:bg-slate-200">
         {visits.map(visit => {
@@ -123,17 +124,17 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
             <span aria-hidden="true" className={`absolute left-0 top-1.5 size-2.5 rounded-full ring-4 ring-white ${style.dot}`} />
             <div className="rounded-md border border-slate-200 bg-white p-3.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="min-w-0 break-words text-sm font-semibold text-[#18302e]"><span className="font-medium text-slate-500">Reason for visit: </span>{titleCase(visit.reason)}</p>
-                <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>{titleCase(visit.status)}</span>
+                <p className="min-w-0 break-words text-sm font-semibold text-[#18302e]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visit.reason}</p>
+                <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>{t(titleCase(visit.status))}</span>
               </div>
-              <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><CalendarDays aria-hidden="true" size={13} className="shrink-0" /><time dateTime={visit.scheduled_at}>{new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York', timeZoneName: 'short' }).format(new Date(visit.scheduled_at))}</time></p>
-              <p className="mt-1 text-xs text-slate-500">Recorded by {accountName(visit.recorded_by_user_id)}</p>
-              {canManage && <button type="button" disabled={busy || editor !== null} className="mt-3 text-xs font-semibold text-teal-800 underline underline-offset-2" aria-label={`Update status for visit ${visit.id}`} onClick={() => { setEditor(visit.id); setNotice(''); setError('') }}>Update status</button>}
+              <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><CalendarDays aria-hidden="true" size={13} className="shrink-0" /><time dateTime={visit.scheduled_at}>{new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York', timeZoneName: 'short' }).format(new Date(visit.scheduled_at))}</time></p>
+              <p className="mt-1 text-xs text-slate-500">{t("Recorded by")} {accountName(visit.recorded_by_user_id)}</p>
+              {canManage && <button type="button" disabled={busy || editor !== null} className="mt-3 text-xs font-semibold text-teal-800 underline underline-offset-2" aria-label={t('Update status for visit {id}', { id: visit.id })} onClick={() => { setEditor(visit.id); setNotice(''); setError('') }}>{t("Update status")}</button>}
             </div>
             {editor === visit.id && canManage && <div className="mt-2"><VisitForm visit={visit} busy={busy} onSubmit={save} onCancel={() => { setError(''); finish() }} /></div>}
           </li>
         })}
-      </ol> : editor !== 'new' && <p className="rounded-md border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">No visits recorded for this patient.</p>}
+      </ol> : editor !== 'new' && <p className="rounded-md border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">{t("No visits recorded for this patient.")}</p>}
     </section>
   )
 }

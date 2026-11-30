@@ -2,6 +2,8 @@
 
 This local showcase application uses synthetic data to demonstrate patient creation and editing, volunteer assignments, visit creation and status updates, volunteer account management, manager-only JSON exports, and access logging. The React frontend connects to a FastAPI backend with SQLite storage. Volunteers can manage only their assigned patients; managers control assignments, accounts, exports, and log review.
 
+The **English / Español** toggle on the login page and workspace header switches interface labels, notices, common errors, and displayed dates without clearing forms or changing permissions. The browser remembers the preference using `localStorage` (`clinic-language`); open tabs on the same site also follow changes. Names, usernames, passwords, entered visit reasons, and exported JSON stay as written. Spanish interface copy lives in `frontend/src/translations.es.json`; browser-provided date pickers and native validation popups may follow the browser or operating system language.
+
 ## Data
 
 `data/seed.json` is the saved, reviewable starting fixture generated once by `backend.seed`. It contains four demo users, 200 patients, and 250 visits dated October 1-7, 2026. The live SQLite database at `data/clinic.sqlite3` also retains records and accounts added through the app. The October dates describe the fixture, not a restriction on new visits. Database files and backups are ignored by Git; rebuilding from the fixture discards subsequent changes, so keep a backup when preserving a demonstration state.

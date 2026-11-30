@@ -1,3 +1,4 @@
+import { t, message } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, CircleAlert, LoaderCircle, Plus, RefreshCw, ShieldCheck, UserRound, UserRoundMinus } from 'lucide-react'
 import { api, ApiError, type Volunteer } from './api'
@@ -38,7 +39,7 @@ function VolunteerForm({ onCreated, onCancel, onExpired, onBusy }: {
       onCreated(created)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onExpired()
-      else setError(cause instanceof Error ? cause.message : 'Unable to create volunteer. Please try again.')
+      else setError(cause instanceof Error ? cause.message : "Unable to create volunteer. Please try again.")
     } finally {
       submitting.current = false
       setBusy(false)
@@ -47,19 +48,19 @@ function VolunteerForm({ onCreated, onCancel, onExpired, onBusy }: {
   }
 
   return (
-    <form onSubmit={submit} aria-label="Create volunteer" className="mt-6 rounded-lg border border-teal-200 bg-white p-5 shadow-sm sm:p-6">
-      <h2 className="text-lg font-semibold">New volunteer</h2>
-      <p className="mt-1 text-sm text-slate-500">Create an individual sign-in. New accounts have volunteer permissions.</p>
+    <form onSubmit={submit} aria-label={t("Create volunteer")} className="mt-6 rounded-lg border border-teal-200 bg-white p-5 shadow-sm sm:p-6">
+      <h2 className="text-lg font-semibold">{t("New volunteer")}</h2>
+      <p className="mt-1 text-sm text-slate-500">{t("Create an individual sign-in. New accounts have volunteer permissions.")}</p>
       <fieldset disabled={busy} className="mt-5 grid gap-4 sm:grid-cols-2">
-        <label className="text-sm font-medium">First name<input ref={firstInput} className="field mt-1.5" required maxLength={100} value={firstName} onChange={e => setFirstName(e.target.value)} /></label>
-        <label className="text-sm font-medium">Last name<input className="field mt-1.5" required maxLength={100} value={lastName} onChange={e => setLastName(e.target.value)} /></label>
-        <label className="text-sm font-medium sm:col-span-2">Username<input className="field mt-1.5" required minLength={3} maxLength={50} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autoComplete="off" autoCapitalize="none" spellCheck={false} value={username} onChange={e => setUsername(e.target.value)} aria-describedby="volunteer-username-help" /><span id="volunteer-username-help" className="mt-1.5 block text-xs font-normal text-slate-500">3–50 letters, numbers, dots, underscores or hyphens. Saved in lowercase; must be unique.</span></label>
-        <label className="text-sm font-medium">Password<input className="field mt-1.5" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={e => setPassword(e.target.value)} aria-describedby="volunteer-password-help" /></label>
-        <label className="text-sm font-medium">Confirm password<input className="field mt-1.5" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
-        <p id="volunteer-password-help" className="text-xs text-slate-500 sm:col-span-2">Use 8–128 characters. Passwords are not shown after creation; share the credentials directly with the volunteer.</p>
+        <label className="text-sm font-medium">{t("First name")}<input ref={firstInput} className="field mt-1.5" required maxLength={100} value={firstName} onChange={e => setFirstName(e.target.value)} /></label>
+        <label className="text-sm font-medium">{t("Last name")}<input className="field mt-1.5" required maxLength={100} value={lastName} onChange={e => setLastName(e.target.value)} /></label>
+        <label className="text-sm font-medium sm:col-span-2">{t("Username")}<input className="field mt-1.5" required minLength={3} maxLength={50} pattern="[A-Za-z0-9][A-Za-z0-9._\-]*" autoComplete="off" autoCapitalize="none" spellCheck={false} value={username} onChange={e => setUsername(e.target.value)} aria-describedby="volunteer-username-help" /><span id="volunteer-username-help" className="mt-1.5 block text-xs font-normal text-slate-500">{t("3–50 letters, numbers, dots, underscores or hyphens. Saved in lowercase; must be unique.")}</span></label>
+        <label className="text-sm font-medium">{t("Password")}<input className="field mt-1.5" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={password} onChange={e => setPassword(e.target.value)} aria-describedby="volunteer-password-help" /></label>
+        <label className="text-sm font-medium">{t("Confirm password")}<input className="field mt-1.5" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={confirmation} onChange={e => setConfirmation(e.target.value)} /></label>
+        <p id="volunteer-password-help" className="text-xs text-slate-500 sm:col-span-2">{t("Use 8–128 characters. Passwords are not shown after creation; share the credentials directly with the volunteer.")}</p>
       </fieldset>
-      {error && <p role="alert" className="mt-4 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={17} aria-hidden="true" className="mt-0.5 shrink-0" />{error}</p>}
-      <div className="mt-5 flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4"><button type="button" disabled={busy} onClick={onCancel} className={secondaryButton}>Cancel</button><button type="submit" disabled={busy} className="primary-button">{busy ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}{busy ? 'Creating…' : 'Create volunteer'}</button></div>
+      {error && <p role="alert" className="mt-4 flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"><CircleAlert size={17} aria-hidden="true" className="mt-0.5 shrink-0" />{message(error)}</p>}
+      <div className="mt-5 flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4"><button type="button" disabled={busy} onClick={onCancel} className={secondaryButton}>{t("Cancel")}</button><button type="submit" disabled={busy} className="primary-button">{busy ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}{busy ? t("Creating…") : t("Create volunteer")}</button></div>
     </form>
   )
 }
@@ -103,7 +104,7 @@ export default function Volunteers({ onExpired, onChanged, onBusy }: {
     api.volunteers(true, controller.signal).then(data => setVolunteers(data.items)).catch((cause: unknown) => {
       if (controller.signal.aborted) return
       if (cause instanceof ApiError && cause.status === 401) onExpired()
-      else setError(cause instanceof Error ? cause.message : 'Unable to load volunteers.')
+      else setError(cause instanceof Error ? cause.message : "Unable to load volunteers.")
     }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [revision, onExpired])
@@ -125,7 +126,7 @@ export default function Volunteers({ onExpired, onChanged, onBusy }: {
       newButton.current?.focus()
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onExpired()
-      else setError(cause instanceof Error ? cause.message : 'Unable to deactivate volunteer. Please try again.')
+      else setError(cause instanceof Error ? cause.message : "Unable to deactivate volunteer. Please try again.")
     } finally { submitting.current = false; changeBusy(false) }
   }
 
@@ -133,24 +134,24 @@ export default function Volunteers({ onExpired, onChanged, onBusy }: {
   return (
     <main ref={pageRef} className="mx-auto max-w-7xl px-4 pb-16 pt-7 sm:px-7 sm:pt-9">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div><p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700"><ShieldCheck size={15} aria-hidden="true" />Manager workspace</p><h1 className="text-2xl font-semibold sm:text-3xl">Volunteers</h1><p className="mt-2 text-sm text-slate-600">Manage individual sign-ins and account access.</p></div>
-        <button ref={newButton} type="button" disabled={busy || creating || loading || pending !== null} onClick={() => { setCreating(true); setNotice('') }} className="primary-button"><Plus size={17} aria-hidden="true" />New volunteer</button>
+        <div><p className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700"><ShieldCheck size={15} aria-hidden="true" />{t("Manager workspace")}</p><h1 className="text-2xl font-semibold sm:text-3xl">{t("Volunteers")}</h1><p className="mt-2 text-sm text-slate-600">{t("Manage individual sign-ins and account access.")}</p></div>
+        <button ref={newButton} type="button" disabled={busy || creating || loading || pending !== null} onClick={() => { setCreating(true); setNotice('') }} className="primary-button"><Plus size={17} aria-hidden="true" />{t("New volunteer")}</button>
       </div>
-      {notice && <p role="status" className="mt-6 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><Check size={17} aria-hidden="true" className="mt-0.5 shrink-0" />{notice}</p>}
+      {notice && <p role="status" className="mt-6 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900"><Check size={17} aria-hidden="true" className="mt-0.5 shrink-0" />{message(notice)}</p>}
       {creating && <VolunteerForm onExpired={onExpired} onBusy={changeBusy} onCancel={() => { restoreFocus.current = true; setCreating(false) }} onCreated={saved => {
         restoreFocus.current = true
         setVolunteers(previous => [...previous, saved].sort((a, b) => a.first_name.localeCompare(b.first_name) || a.last_name.localeCompare(b.last_name) || a.id - b.id))
         setStatus('all'); setCreating(false); setNotice(`${saved.first_name} ${saved.last_name} created. Username: ${saved.username}.`); onChanged(); newButton.current?.focus()
       }} />}
-      {error && <div role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><span>{error}</span><button type="button" disabled={busy} onClick={() => setRevision(v => v + 1)} className="font-semibold underline">Retry loading volunteers</button></div>}
-      <section aria-label="Volunteer accounts" className="mt-7 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5"><h2 className="font-semibold">Accounts <span className="ml-2 rounded bg-[#eef3f2] px-2 py-0.5 text-xs text-slate-700">{loading ? '–' : volunteers.length}</span></h2><div className="flex items-center gap-3"><label className="text-sm font-medium"><span className="sr-only">Account status</span><select aria-label="Account status" disabled={busy || pending !== null} className="field" value={status} onChange={e => setStatus(e.target.value)}><option value="all">All accounts</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label><button type="button" disabled={busy || loading || creating || pending !== null} className="icon-button" aria-label="Refresh volunteers" onClick={() => setRevision(v => v + 1)}><RefreshCw size={17} aria-hidden="true" /></button></div></div>
-        {loading ? <p role="status" className="px-5 py-10 text-center text-sm text-slate-500">Loading volunteers…</p> : <ul className="divide-y divide-slate-100">
+      {error && <div role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800"><span>{message(error)}</span><button type="button" disabled={busy} onClick={() => setRevision(v => v + 1)} className="font-semibold underline">{t("Retry loading volunteers")}</button></div>}
+      <section aria-label={t("Volunteer accounts")} className="mt-7 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5"><h2 className="font-semibold">{t("Accounts")} <span className="ml-2 rounded bg-[#eef3f2] px-2 py-0.5 text-xs text-slate-700">{loading ? '–' : volunteers.length}</span></h2><div className="flex items-center gap-3"><label className="text-sm font-medium"><span className="sr-only">{t("Account status")}</span><select aria-label={t("Account status")} disabled={busy || pending !== null} className="field" value={status} onChange={e => setStatus(e.target.value)}><option value="all">{t("All accounts")}</option><option value="active">{t("Active")}</option><option value="inactive">{t("Inactive")}</option></select></label><button type="button" disabled={busy || loading || creating || pending !== null} className="icon-button" aria-label={t("Refresh volunteers")} onClick={() => setRevision(v => v + 1)}><RefreshCw size={17} aria-hidden="true" /></button></div></div>
+        {loading ? <p role="status" className="px-5 py-10 text-center text-sm text-slate-500">{t("Loading volunteers…")}</p> : <ul className="divide-y divide-slate-100">
           {filtered.map(volunteer => <li key={volunteer.id} className="px-5 py-4">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-teal-800"><UserRound size={18} aria-hidden="true" /></span><div className="min-w-0"><p className="break-words text-sm font-semibold">{volunteer.first_name} {volunteer.last_name}</p><p className="break-all text-xs text-slate-500">{volunteer.username}</p></div></div><div className="flex items-center gap-3"><span className={`rounded border px-2 py-0.5 text-xs font-semibold ${volunteer.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{volunteer.is_active ? 'Active' : 'Inactive'}</span>{volunteer.is_active && <button type="button" disabled={busy || creating || pending !== null} className="text-sm font-semibold text-rose-800 underline underline-offset-2" aria-label={`Deactivate ${volunteer.first_name} ${volunteer.last_name}`} onClick={() => { setPending(volunteer.id); setNotice(''); setError('') }}>Deactivate</button>}</div></div>
-            {pending === volunteer.id && <div role="group" aria-label={`Confirm deactivation of ${volunteer.first_name} ${volunteer.last_name}`} className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-950">Deactivate {volunteer.first_name} {volunteer.last_name}?</p><p className="mt-1 text-sm text-amber-900">They will lose access and be signed out on their next request. Patient assignments and history stay intact. Reassign their patients from Patient records.</p><div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" disabled={busy} className={secondaryButton} onClick={() => { setPending(null); newButton.current?.focus() }}>Cancel</button><button type="button" disabled={busy} onClick={() => deactivate(volunteer)} className="inline-flex min-h-[42px] items-center gap-2 rounded-md border border-rose-800 bg-rose-800 px-4 text-sm font-semibold text-white hover:bg-rose-900">{busy ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <UserRoundMinus size={17} aria-hidden="true" />}Deactivate account</button></div></div>}
+            <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex min-w-0 items-center gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-teal-50 text-teal-800"><UserRound size={18} aria-hidden="true" /></span><div className="min-w-0"><p className="break-words text-sm font-semibold">{volunteer.first_name} {volunteer.last_name}</p><p className="break-all text-xs text-slate-500">{volunteer.username}</p></div></div><div className="flex items-center gap-3"><span className={`rounded border px-2 py-0.5 text-xs font-semibold ${volunteer.is_active ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{volunteer.is_active ? t("Active") : t("Inactive")}</span>{volunteer.is_active && <button type="button" disabled={busy || creating || pending !== null} className="text-sm font-semibold text-rose-800 underline underline-offset-2" aria-label={t('Deactivate {name}', { name: `${volunteer.first_name} ${volunteer.last_name}` })} onClick={() => { setPending(volunteer.id); setNotice(''); setError('') }}>{t("Deactivate")}</button>}</div></div>
+            {pending === volunteer.id && <div role="group" aria-label={t('Confirm deactivation of {name}', { name: `${volunteer.first_name} ${volunteer.last_name}` })} className="mt-4 rounded-md border border-amber-200 bg-amber-50 p-4"><p className="text-sm font-semibold text-amber-950">{t('Deactivate {name}?', { name: `${volunteer.first_name} ${volunteer.last_name}` })}</p><p className="mt-1 text-sm text-amber-900">{t("They will lose access and be signed out on their next request. Patient assignments and history stay intact. Reassign their patients from Patient records.")}</p><div className="mt-3 flex flex-wrap justify-end gap-2"><button type="button" disabled={busy} className={secondaryButton} onClick={() => { setPending(null); newButton.current?.focus() }}>{t("Cancel")}</button><button type="button" disabled={busy} onClick={() => deactivate(volunteer)} className="inline-flex min-h-[42px] items-center gap-2 rounded-md border border-rose-800 bg-rose-800 px-4 text-sm font-semibold text-white hover:bg-rose-900">{busy ? <LoaderCircle size={17} className="animate-spin" aria-hidden="true" /> : <UserRoundMinus size={17} aria-hidden="true" />}Deactivate account</button></div></div>}
           </li>)}
-          {!filtered.length && <li className="px-5 py-10 text-center text-sm text-slate-500">No matching volunteer accounts.</li>}
+          {!filtered.length && <li className="px-5 py-10 text-center text-sm text-slate-500">{t("No matching volunteer accounts.")}</li>}
         </ul>}
       </section>
     </main>

@@ -1,3 +1,4 @@
+import { t, message, locale, LanguageToggle, useLanguage } from './i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import AccessLogs from './AccessLogs'
 import PatientForm from './PatientForm'
@@ -58,12 +59,12 @@ type ExportState =
   | null
 
 function messageFrom(error: unknown): string {
-  return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
+  return error instanceof Error ? error.message : "Something went wrong. Please try again."
 }
 
 function birthDate(value: string): string {
   const [year = 0, month = 1, day = 1] = value.split('-').map(Number)
-  return new Intl.DateTimeFormat('en-US', {
+  return new Intl.DateTimeFormat(locale(), {
     year: 'numeric', month: 'short', day: 'numeric',
   }).format(new Date(year, month - 1, day))
 }
@@ -76,7 +77,7 @@ function ClinicBrand() {
       </span>
       <div className="min-w-0 leading-tight">
         <span className="block truncate text-sm font-semibold text-[#18302e]">Homestead Community</span>
-        <span className="block truncate text-xs font-medium text-slate-500">Health Clinic</span>
+        <span className="block truncate text-xs font-medium text-slate-500">{t("Health Clinic")}</span>
       </div>
     </div>
   )
@@ -106,8 +107,9 @@ function LoginScreen({ onLogin, serviceError }: {
 
   return (
     <div className="min-h-screen bg-[#f6f8f7]">
-      <header className="mx-auto flex max-w-6xl items-center px-5 py-6 sm:px-8">
+      <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-6 sm:px-8">
         <ClinicBrand />
+        <LanguageToggle />
       </header>
       <main className="mx-auto grid min-h-[calc(100vh-104px)] w-full max-w-6xl items-center px-5 pb-16 sm:px-8">
         <div className="mx-auto w-full max-w-[420px] py-8">
@@ -115,25 +117,25 @@ function LoginScreen({ onLogin, serviceError }: {
             <span className="mb-5 flex size-12 items-center justify-center rounded-md border border-teal-200 bg-teal-50 text-teal-700">
               <LockKeyhole aria-hidden="true" size={23} />
             </span>
-            <h1 className="text-3xl font-semibold text-[#18302e]">Staff sign in</h1>
+            <h1 className="text-3xl font-semibold text-[#18302e]">{t("Staff sign in")}</h1>
             <p className="mt-2 text-sm text-slate-600">Homestead Community Health Clinic</p>
           </div>
 
-          <form onSubmit={submit} className="space-y-5" aria-label="Staff sign in">
+          <form onSubmit={submit} className="space-y-5" aria-label={t("Staff sign in")}>
             <div>
-              <label htmlFor="username" className="mb-1.5 block text-sm font-medium text-[#18302e]">Username</label>
+              <label htmlFor="username" className="mb-1.5 block text-sm font-medium text-[#18302e]">{t("Username")}</label>
               <input
                 id="username"
                 autoComplete="username"
                 className="field"
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
-                placeholder="Your username"
+                placeholder={t("Your username")}
                 required
               />
             </div>
             <div>
-              <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-[#18302e]">Password</label>
+              <label htmlFor="password" className="mb-1.5 block text-sm font-medium text-[#18302e]">{t("Password")}</label>
               <input
                 id="password"
                 autoComplete="current-password"
@@ -147,19 +149,19 @@ function LoginScreen({ onLogin, serviceError }: {
             {(error || serviceError) && (
               <div role="alert" className="flex gap-2 rounded-md border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm text-rose-800">
                 <CircleAlert aria-hidden="true" size={17} className="mt-0.5 shrink-0" />
-                <span>{error || serviceError}</span>
+                <span>{message(error || serviceError)}</span>
               </div>
             )}
             <button type="submit" disabled={busy} className="primary-button w-full justify-center">
               {busy ? <LoaderCircle aria-hidden="true" size={17} className="animate-spin" /> : <ArrowRight aria-hidden="true" size={17} />}
-              Sign in
+              {t('Sign in')}
             </button>
           </form>
 
           <div className="mt-9 border-t border-slate-200 pt-5">
             <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="text-xs font-semibold uppercase text-slate-500">Demo accounts</h2>
-              <span className="text-xs text-slate-500">Password: <code>password</code></span>
+              <h2 className="text-xs font-semibold uppercase text-slate-500">{t("Demo accounts")}</h2>
+              <span className="text-xs text-slate-500">{t("Password:")} <code>password</code></span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {DEMO_ACCOUNTS.map((account) => (
@@ -170,7 +172,7 @@ function LoginScreen({ onLogin, serviceError }: {
                   className={`demo-account ${username === account.username ? 'demo-account-selected' : ''}`}
                 >
                   <span className="block truncate text-sm font-medium">{account.name}</span>
-                  <span className="block text-xs text-slate-500">{account.role}</span>
+                  <span className="block text-xs text-slate-500">{t(account.role)}</span>
                 </button>
               ))}
             </div>
@@ -182,7 +184,7 @@ function LoginScreen({ onLogin, serviceError }: {
 }
 
 function accountName(id: number | null): string {
-  return id === null ? 'Unassigned' : ACCOUNT_NAMES[id] ?? `User #${id}`
+  return id === null ? t("Unassigned") : ACCOUNT_NAMES[id] ?? t('User #{id}', { id })
 }
 
 function patientNumber(id: number): string {
@@ -196,10 +198,10 @@ function initials(first: string, last: string): string {
 type DetailError = { message: string; status: number }
 
 function detailErrorTitle(error: DetailError): string {
-  if (error.status === 403) return 'Access restricted'
-  if (error.status === 404) return 'Record not found'
-  if (error.status === 0) return 'Clinic service unavailable'
-  return 'Record could not be loaded'
+  if (error.status === 403) return t("Access restricted")
+  if (error.status === 404) return t("Record not found")
+  if (error.status === 0) return t("Clinic service unavailable")
+  return t("Record could not be loaded")
 }
 
 function PatientPanel({ detail, loading, error, onClose, creating, user, onSaved, onExpired, onVisitSaved, onAccessLost, accountName }: {
@@ -250,15 +252,15 @@ function PatientPanel({ detail, loading, error, onClose, creating, user, onSaved
     }
   }, [onClose, creating])
 
-  const title = detail ? `${detail.patient.first_name} ${detail.patient.last_name}` : 'Patient details'
+  const title = detail ? `${detail.patient.first_name} ${detail.patient.last_name}` : t("Patient details")
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
       <div aria-hidden="true" onClick={() => { if (!savingRef.current) onClose() }} className="absolute inset-0 bg-[#102a28]/40" />
       <aside ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="patient-panel-title" className="relative flex h-full w-full flex-col bg-[#f6f8f7] shadow-2xl sm:max-w-[480px] sm:border-l sm:border-slate-200">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5 sm:px-6">
-          <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">{creating ? 'Patient intake' : 'Patient record'}</p>
-          <button ref={closeRef} disabled={saving} type="button" title="Close details" aria-label="Close patient details" onClick={onClose} className="icon-button">
+          <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">{creating ? t("Patient intake") : t("Patient record")}</p>
+          <button ref={closeRef} disabled={saving} type="button" title={t("Close details")} aria-label={t("Close patient details")} onClick={onClose} className="icon-button">
             <X aria-hidden="true" size={19} />
           </button>
         </div>
@@ -267,7 +269,7 @@ function PatientPanel({ detail, loading, error, onClose, creating, user, onSaved
           {editing && (creating || detail) && <PatientForm patient={creating ? null : detail!.patient} user={user} onExpired={onExpired} onBusy={onBusy} onSaved={patient => { setEditing(false); onSaved(patient) }} onCancel={() => { if (creating) onClose(); else { setEditing(false); closeRef.current?.focus() } }} />}
           {!editing && loading && (
             <div role="status" className="space-y-4 px-5 py-6 sm:px-6">
-              <span className="sr-only">Loading record</span>
+              <span className="sr-only">{t("Loading record")}</span>
               <div className="flex items-center gap-4"><div className="size-14 animate-pulse rounded-md bg-slate-200" /><div className="flex-1 space-y-2"><div className="h-5 w-2/3 animate-pulse rounded bg-slate-200" /><div className="h-3 w-1/3 animate-pulse rounded bg-slate-200" /></div></div>
               <div className="h-20 animate-pulse rounded-md bg-slate-200" />
               <div className="h-24 animate-pulse rounded-md bg-slate-200" />
@@ -277,7 +279,7 @@ function PatientPanel({ detail, loading, error, onClose, creating, user, onSaved
           {!editing && error && (
             <div role="alert" className="m-5 flex gap-3 rounded-md border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900 sm:m-6">
               {error.status === 403 ? <LockKeyhole aria-hidden="true" size={18} className="mt-0.5 shrink-0" /> : <CircleAlert aria-hidden="true" size={18} className="mt-0.5 shrink-0" />}
-              <div><p className="font-semibold">{detailErrorTitle(error)}</p><p className="mt-0.5">{error.message}</p></div>
+              <div><p className="font-semibold">{detailErrorTitle(error)}</p><p className="mt-0.5">{message(error.message)}</p></div>
             </div>
           )}
 
@@ -290,14 +292,14 @@ function PatientPanel({ detail, loading, error, onClose, creating, user, onSaved
                   </span>
                   <div className="min-w-0">
                     <h2 id="patient-panel-title" className="truncate text-xl font-semibold text-[#18302e] sm:text-2xl">{title}</h2>
-                    <p className="mt-0.5 font-mono text-sm text-slate-500">Patient {patientNumber(detail.patient.id)}</p>
+                    <p className="mt-0.5 font-mono text-sm text-slate-500">{t('Patient {number}', { number: patientNumber(detail.patient.id) })}</p>
                   </div>
                 </div>
                 <dl className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-md border border-slate-200 bg-slate-200">
-                  <div className="bg-white p-3.5"><dt className="text-xs font-medium text-slate-500">Date of birth</dt><dd className="mt-1 text-sm font-semibold text-[#18302e]">{birthDate(detail.patient.birth_date)}</dd></div>
-                  <div className="bg-white p-3.5"><dt className="text-xs font-medium text-slate-500">Assigned volunteer</dt><dd className="mt-1 truncate text-sm font-semibold text-[#18302e]">{accountName(detail.patient.assigned_volunteer_id)}</dd></div>
+                  <div className="bg-white p-3.5"><dt className="text-xs font-medium text-slate-500">{t("Date of birth")}</dt><dd className="mt-1 text-sm font-semibold text-[#18302e]">{birthDate(detail.patient.birth_date)}</dd></div>
+                  <div className="bg-white p-3.5"><dt className="text-xs font-medium text-slate-500">{t("Assigned volunteer")}</dt><dd className="mt-1 truncate text-sm font-semibold text-[#18302e]">{accountName(detail.patient.assigned_volunteer_id)}</dd></div>
                 </dl>
-                <button type="button" disabled={saving} onClick={() => setEditing(true)} className="mt-4 inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50"><Pencil aria-hidden="true" size={15} />Edit patient</button>
+                <button type="button" disabled={saving} onClick={() => setEditing(true)} className="mt-4 inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50"><Pencil aria-hidden="true" size={15} />{t("Edit patient")}</button>
               </section>
 
               <Visits patient={detail.patient} visits={detail.visits} user={user} onSaved={onVisitSaved} onExpired={onExpired} onAccessLost={onAccessLost} onBusy={onBusy} busy={saving} accountName={accountName} />
@@ -317,7 +319,7 @@ function PatientRow({ patient, active, onOpen, accountName }: { patient: Patient
       <button
         type="button"
         onClick={onOpen}
-        aria-label={`Open record for ${name}, patient ${patientNumber(patient.id)}`}
+        aria-label={t('Open record for {name}, patient {number}', { name, number: patientNumber(patient.id) })}
         className={`record-row group grid w-full text-left ${active ? 'bg-[#eef7f4]' : ''}`}
       >
         <span className="font-mono text-xs text-slate-500">{patientNumber(patient.id)}</span>
@@ -381,7 +383,7 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
   function displayAccountName(id: number | null): string {
     if (id === user.id) return `${user.first_name} ${user.last_name}`
     const account = directory.find(item => item.id === id)
-    return account ? `${account.first_name} ${account.last_name}${account.is_active ? '' : ' (inactive)'}` : accountName(id)
+    return account ? `${account.first_name} ${account.last_name}${account.is_active ? '' : t(" (inactive)")}` : accountName(id)
   }
 
   function accountsChanged() { setDirectoryRevision(value => value + 1) }
@@ -497,24 +499,25 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
   return (
     <div className="min-h-screen bg-[#f6f8f7]">
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-7">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-7">
           <ClinicBrand />
           <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+            <LanguageToggle />
             <div className="hidden min-w-0 text-right sm:block">
               <p className="truncate text-sm font-semibold text-[#18302e]">{user.first_name} {user.last_name}</p>
-              <p className="text-xs capitalize text-slate-500">{user.role}</p>
+              <p className="text-xs capitalize text-slate-500">{t(user.role === 'manager' ? 'Manager' : 'Volunteer')}</p>
             </div>
             <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-800">
               {initials(user.first_name, user.last_name)}
             </span>
-            <button type="button" onClick={signOut} disabled={signOutBusy || accountBusy} title="Sign out" aria-label="Sign out" className="icon-button">
+            <button type="button" onClick={signOut} disabled={signOutBusy || accountBusy} title={t("Sign out")} aria-label={t("Sign out")} className="icon-button">
               {signOutBusy ? <LoaderCircle aria-hidden="true" size={18} className="animate-spin" /> : <LogOut aria-hidden="true" size={18} />}
             </button>
           </div>
         </div>
         {isManager && (
-          <nav aria-label="Workspace views" className="mx-auto flex max-w-7xl gap-4 overflow-x-auto overflow-y-hidden whitespace-nowrap px-4 sm:gap-6 sm:px-7">
-            {[['records', 'Patient records'], ['volunteers', 'Volunteers'], ['logs', 'Access logs']].map(([id, label]) => (
+          <nav aria-label={t("Workspace views")} className="mx-auto flex max-w-7xl gap-4 overflow-x-auto overflow-y-hidden whitespace-nowrap px-4 sm:gap-6 sm:px-7">
+            {[['records', t("Patient records")], ['volunteers', t("Volunteers")], ['logs', t("Access logs")]].map(([id, label]) => (
               <button key={id} type="button" disabled={accountBusy} aria-current={view === id ? 'page' : undefined} onClick={() => setView(id ?? 'records')} className={`-mb-px shrink-0 border-b-2 py-3 text-sm font-semibold transition-colors ${view === id ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-[#18302e]'}`}>{label}</button>
             ))}
           </nav>
@@ -525,82 +528,82 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
         <main className="mx-auto max-w-7xl px-4 pb-16 pt-7 sm:px-7 sm:pt-9">
           <div className="grid gap-5 sm:flex sm:items-end sm:justify-between">
             <div className="min-w-0">
-              <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700"><UsersRound aria-hidden="true" size={15} /> Clinic workspace</div>
-              <h1 className="text-2xl font-semibold text-[#18302e] sm:text-3xl">Patient records</h1>
+              <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-teal-700"><UsersRound aria-hidden="true" size={15} /> {t("Clinic workspace")}</div>
+              <h1 className="text-2xl font-semibold text-[#18302e] sm:text-3xl">{t("Patient records")}</h1>
               <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
-                <span>{isManager ? 'All clinic patients' : 'Patients assigned to you'}</span>
+                <span>{isManager ? t("All clinic patients") : t("Patients assigned to you")}</span>
                 <span aria-hidden="true" className="text-slate-300">|</span>
-                <span>Synthetic demonstration data</span>
+                <span>{t("Synthetic demonstration data")}</span>
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
-            <button type="button" onClick={() => { setDetail(null); setDetailError(null); setActivePatient(null); setCreatingPatient(true) }} className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold hover:bg-slate-50"><Plus aria-hidden="true" size={17} />New patient</button>
+            <button type="button" onClick={() => { setDetail(null); setDetailError(null); setActivePatient(null); setCreatingPatient(true) }} className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold hover:bg-slate-50"><Plus aria-hidden="true" size={17} />{t("New patient")}</button>
             <button type="button" onClick={createExport} disabled={exportBusy} className="primary-button justify-center sm:min-w-[156px]">
               {exportBusy ? <LoaderCircle aria-hidden="true" size={17} className="animate-spin" /> : isManager ? <ArrowDownToLine aria-hidden="true" size={17} /> : <LockKeyhole aria-hidden="true" size={17} />}
-              Export JSON
+              {t('Export JSON')}
             </button>
             </div>
           </div>
 
-          {patientNotice && <div role="status" className="mt-6 flex items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><span className="flex items-center gap-2"><Check aria-hidden="true" size={17} />{patientNotice}</span><button type="button" aria-label="Dismiss patient notification" onClick={() => setPatientNotice('')} className="icon-button"><X size={17} aria-hidden="true" /></button></div>}
+          {patientNotice && <div role="status" className="mt-6 flex items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><span className="flex items-center gap-2"><Check aria-hidden="true" size={17} />{message(patientNotice)}</span><button type="button" aria-label={t("Dismiss patient notification")} onClick={() => setPatientNotice('')} className="icon-button"><X size={17} aria-hidden="true" /></button></div>}
 
           {exportState && (
             <div role="status" className={`mt-6 flex flex-wrap items-center justify-between gap-4 rounded-md border px-4 py-3.5 text-sm ${exportState.kind === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : exportState.kind === 'denied' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
               {exportState.kind === 'success' ? (
                 <>
-                  <div className="flex min-w-0 items-center gap-3"><Check aria-hidden="true" size={18} className="shrink-0" /><span><strong>Export ready.</strong> {exportState.result.patient_count} patients and {exportState.result.visit_count} visits.</span></div>
-                  <a className="inline-flex items-center gap-1.5 font-semibold underline underline-offset-2" href={`/exports/${encodeURIComponent(exportState.result.id)}`} target="_blank" rel="noopener noreferrer">Open JSON <ExternalLink aria-hidden="true" size={15} /></a>
+                  <div className="flex min-w-0 items-center gap-3"><Check aria-hidden="true" size={18} className="shrink-0" /><span><strong>{t("Export ready.")}</strong> {t('{patients} patients and {visits} visits.', { patients: exportState.result.patient_count, visits: exportState.result.visit_count })}</span></div>
+                  <a className="inline-flex items-center gap-1.5 font-semibold underline underline-offset-2" href={`/exports/${encodeURIComponent(exportState.result.id)}`} target="_blank" rel="noopener noreferrer">{t("Open JSON")} <ExternalLink aria-hidden="true" size={15} /></a>
                 </>
               ) : exportState.kind === 'denied' ? (
-                <div className="flex items-center gap-3"><LockKeyhole aria-hidden="true" size={18} className="shrink-0" /><span><strong>Export denied.</strong> Manager access required.</span></div>
+                <div className="flex items-center gap-3"><LockKeyhole aria-hidden="true" size={18} className="shrink-0" /><span><strong>{t("Export denied.")}</strong> {t("Manager access required.")}</span></div>
               ) : (
-                <div className="flex items-center gap-3"><CircleAlert aria-hidden="true" size={18} className="shrink-0" /><span>{exportState.message}</span></div>
+                <div className="flex items-center gap-3"><CircleAlert aria-hidden="true" size={18} className="shrink-0" /><span>{message(exportState.message)}</span></div>
               )}
             </div>
           )}
 
           <section aria-labelledby="patients-heading" className="mt-7 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
-            <form role="search" aria-label="Find patients" onSubmit={event => { event.preventDefault(); applyNameSearch(nameInput) }} className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-[#f8faf9] px-4 py-4 sm:px-5">
-              <label className="block min-w-0 grow text-sm font-medium">Search patients
-                <input type="search" className="field mt-1.5" placeholder="First name, last name, or full name" maxLength={100} value={nameInput} onChange={event => setNameInput(event.target.value)} />
+            <form role="search" aria-label={t("Find patients")} onSubmit={event => { event.preventDefault(); applyNameSearch(nameInput) }} className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-[#f8faf9] px-4 py-4 sm:px-5">
+              <label className="block min-w-0 grow text-sm font-medium">{t("Search patients")}
+                <input type="search" className="field mt-1.5" placeholder={t("First name, last name, or full name")} maxLength={100} value={nameInput} onChange={event => setNameInput(event.target.value)} />
               </label>
-              <button type="submit" className="primary-button"><Search size={16} aria-hidden="true" />Search</button>
-              {(nameInput || nameSearch) && <button type="button" onClick={() => applyNameSearch('')} className="min-h-[42px] rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold hover:bg-slate-50">Clear search</button>}
+              <button type="submit" className="primary-button"><Search size={16} aria-hidden="true" />{t("Search")}</button>
+              {(nameInput || nameSearch) && <button type="button" onClick={() => applyNameSearch('')} className="min-h-[42px] rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold hover:bg-slate-50">{t("Clear search")}</button>}
             </form>
             {isManager && <div className="border-b border-slate-200 bg-[#f8faf9] px-4 py-4 sm:px-5">
               <div className="flex flex-wrap items-end justify-between gap-3">
-                <label className="block w-full text-sm font-medium sm:max-w-xs">Patient assignment
+                <label className="block w-full text-sm font-medium sm:max-w-xs">{t("Patient assignment")}
                   <select className="field mt-1.5" value={assignmentFilter} onChange={event => { setAssignmentFilter(event.target.value); setPage(1); setRecords(null) }}>
-                    <option value="all">All patients</option>
-                    <option value="unassigned">Unassigned patients</option>
-                    {directory.map(volunteer => <option key={volunteer.id} value={volunteer.id}>{volunteer.first_name} {volunteer.last_name}{volunteer.is_active ? '' : ' (inactive)'}</option>)}
+                    <option value="all">{t("All patients")}</option>
+                    <option value="unassigned">{t("Unassigned patients")}</option>
+                    {directory.map(volunteer => <option key={volunteer.id} value={volunteer.id}>{volunteer.first_name} {volunteer.last_name}{volunteer.is_active ? '' : t(" (inactive)")}</option>)}
                   </select>
                 </label>
-                <p className="text-xs text-slate-500">Export JSON includes all clinic patients.</p>
+                <p className="text-xs text-slate-500">{t("Export JSON includes all clinic patients.")}</p>
               </div>
-              {directoryLoading && <p role="status" className="mt-2 text-xs text-slate-500">Loading volunteer options…</p>}
-              {directoryError && <p role="alert" className="mt-2 text-sm text-rose-800">Unable to load volunteer options: {directoryError} <button type="button" className="font-semibold underline" onClick={accountsChanged}>Retry</button></p>}
+              {directoryLoading && <p role="status" className="mt-2 text-xs text-slate-500">{t("Loading volunteer options…")}</p>}
+              {directoryError && <p role="alert" className="mt-2 text-sm text-rose-800">{t('Unable to load volunteer options:')} {message(directoryError)} <button type="button" className="font-semibold underline" onClick={accountsChanged}>{t("Retry")}</button></p>}
             </div>}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5">
               <div className="flex items-center gap-2.5">
-                <h2 id="patients-heading" className="text-base font-semibold text-[#18302e]">Patients</h2>
+                <h2 id="patients-heading" className="text-base font-semibold text-[#18302e]">{t("Patients")}</h2>
                 <span className="rounded bg-[#eef3f2] px-2 py-0.5 text-xs font-semibold text-slate-700">{records?.total ?? '–'}</span>
               </div>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-100 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800"><ShieldCheck aria-hidden="true" size={14} /> {isManager ? 'Manager access' : 'Assigned records only'}</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-100 bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-800"><ShieldCheck aria-hidden="true" size={14} /> {isManager ? t("Manager access") : t("Assigned records only")}</span>
             </div>
 
             <div aria-hidden="true" className="record-row hidden border-b border-slate-200 bg-[#f8faf9] text-xs font-semibold uppercase tracking-wide text-slate-500 md:grid">
-              <span>ID</span><span>Patient</span><span>Birth date</span><span>Assigned volunteer</span><span />
+              <span>ID</span><span>{t("Patient")}</span><span>{t("Birth date")}</span><span>{t("Assigned volunteer")}</span><span />
             </div>
 
             {recordsError ? (
               <div role="alert" className="flex min-h-52 flex-col items-center justify-center gap-3 px-6 py-10 text-center">
                 <CircleAlert aria-hidden="true" size={24} className="text-rose-600" />
-                <p className="max-w-sm text-sm text-rose-900">{recordsError}</p>
-                <button type="button" onClick={() => setReload((value) => value + 1)} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-[#18302e] hover:bg-slate-50">Try again</button>
+                <p className="max-w-sm text-sm text-rose-900">{message(recordsError)}</p>
+                <button type="button" onClick={() => setReload((value) => value + 1)} className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-[#18302e] hover:bg-slate-50">{t("Try again")}</button>
               </div>
             ) : recordsLoading ? (
-              <div role="status" aria-label="Loading patients">
+              <div role="status" aria-label={t("Loading patients")}>
                 {Array.from({ length: 6 }, (_, index) => (
                   <div key={index} className="record-row grid">
                     <div className="h-3 w-10 animate-pulse rounded bg-slate-200" />
@@ -612,23 +615,23 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
                 ))}
               </div>
             ) : records?.items.length ? (
-              <ul aria-label={`Patients, page ${page} of ${pageCount}`}>
+              <ul aria-label={t('Patients, page {page} of {pages}', { page, pages: pageCount })}>
                 {records.items.map((patient) => <PatientRow key={patient.id} patient={patient} active={activePatient === patient.id} onOpen={() => openPatient(patient.id)} accountName={displayAccountName} />)}
               </ul>
             ) : (
               <div className="flex min-h-52 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-500">
                 <UserRound aria-hidden="true" size={24} className="text-slate-400" />
-                <p className="font-medium text-[#18302e]">No patients to show</p>
-                <p>{nameSearch ? 'No patients match your search and current access or assignment filter.' : isManager ? assignmentFilter === 'all' ? 'There are no patient records yet.' : 'No patients match this assignment filter.' : 'No patients assigned to this account.'}</p>
+                <p className="font-medium text-[#18302e]">{t("No patients to show")}</p>
+                <p>{nameSearch ? t("No patients match your search and current access or assignment filter.") : isManager ? assignmentFilter === 'all' ? t("There are no patient records yet.") : t("No patients match this assignment filter.") : t("No patients assigned to this account.")}</p>
               </div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-[#f8faf9] px-4 py-3 text-sm text-slate-600 sm:px-5">
-              <span aria-live="polite">{recordsLoading ? 'Loading…' : `Showing ${rangeStart}–${rangeEnd} of ${records?.total ?? 0}`}</span>
+              <span aria-live="polite">{recordsLoading ? t("Loading…") : t('Showing {start}–{end} of {total}', { start: rangeStart, end: rangeEnd, total: records?.total ?? 0 })}</span>
               <div className="flex items-center gap-2">
-                <button type="button" title="Previous page" aria-label="Previous page" disabled={page <= 1 || recordsLoading} onClick={() => setPage((value) => value - 1)} className="icon-button border border-slate-200 bg-white"><ChevronLeft aria-hidden="true" size={17} /></button>
-                <span className="min-w-[88px] text-center text-xs font-medium">Page {page} of {pageCount}</span>
-                <button type="button" title="Next page" aria-label="Next page" disabled={page >= pageCount || recordsLoading} onClick={() => setPage((value) => value + 1)} className="icon-button border border-slate-200 bg-white"><ChevronRight aria-hidden="true" size={17} /></button>
+                <button type="button" title={t("Previous page")} aria-label={t("Previous page")} disabled={page <= 1 || recordsLoading} onClick={() => setPage((value) => value - 1)} className="icon-button border border-slate-200 bg-white"><ChevronLeft aria-hidden="true" size={17} /></button>
+                <span className="min-w-[88px] text-center text-xs font-medium">{t('Page {page} of {pages}', { page, pages: pageCount })}</span>
+                <button type="button" title={t("Next page")} aria-label={t("Next page")} disabled={page >= pageCount || recordsLoading} onClick={() => setPage((value) => value + 1)} className="icon-button border border-slate-200 bg-white"><ChevronRight aria-hidden="true" size={17} /></button>
               </div>
             </div>
           </section>
@@ -642,7 +645,7 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
 
 
 function ExportViewer({ exportId }: { exportId: string }) {
-  const [content, setContent] = useState('Loading export...')
+  const [content, setContent] = useState<string | null>(null)
 
   useEffect(() => {
     api.export(exportId)
@@ -657,7 +660,7 @@ function ExportViewer({ exportId }: { exportId: string }) {
     return () => channel.close()
   }, [exportId])
 
-  return <main className="min-h-screen bg-white p-4 text-[#18302e]"><pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-sm">{content}</pre></main>
+  return <main className="min-h-screen bg-white p-4 text-[#18302e]"><pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-sm">{content ?? t('Loading export...')}</pre></main>
 }
 
 function ClinicApp() {
@@ -675,7 +678,7 @@ function ClinicApp() {
   }, [])
 
   if (checking) {
-    return <div className="flex min-h-screen items-center justify-center gap-3 bg-[#f6f8f7] text-sm text-slate-600"><LoaderCircle aria-hidden="true" size={20} className="animate-spin" /> Opening clinic workspace</div>
+    return <div className="flex min-h-screen items-center justify-center gap-3 bg-[#f6f8f7] text-sm text-slate-600"><LoaderCircle aria-hidden="true" size={20} className="animate-spin" /> {t("Opening clinic workspace")}</div>
   }
 
   if (!user) {
@@ -688,12 +691,13 @@ function ClinicApp() {
 function MockBanner() {
   return (
     <div role="note" className="border-b border-amber-300 bg-amber-100 px-4 py-2 text-center text-xs font-medium text-amber-950">
-      Preview demo: synthetic data from a mock API, not connected to the clinic backend.
+      {t("Preview demo: synthetic data from a mock API, not connected to the clinic backend.")}
     </div>
   )
 }
 
 function App() {
+  useLanguage()
   const exportId = window.location.pathname.match(/^\/exports\/([^/]+)$/)?.[1]
   return (
     <>
