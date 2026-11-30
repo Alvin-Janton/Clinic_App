@@ -8,6 +8,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB_PATH = ROOT / "data" / "clinic.sqlite3"
 PASSWORD_ITERATIONS = 200_000
+VOLUNTEER_LOG_SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS volunteer_account_logs (
+        id INTEGER PRIMARY KEY,
+        occurred_at TEXT NOT NULL,
+        user_id INTEGER REFERENCES users(id),
+        action TEXT NOT NULL,
+        status_code INTEGER NOT NULL,
+        target_user_id INTEGER,
+        target_username TEXT
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_volunteer_logs_time ON volunteer_account_logs(occurred_at, id)",
+)
 
 
 def connect(path: Path) -> sqlite3.Connection:

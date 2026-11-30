@@ -1,5 +1,7 @@
 # Patient records redesign - change notes
 
+This records the initial Lovable redesign. The application has since gained patient, visit, and volunteer management; see the repository README for current behavior and setup.
+
 ## Changed files
 - `src/App.tsx`: redesigned the Patient records workspace, patient rows, patient-details panel and visit list. Added a demo banner that appears only in mock mode. Sign-in, the export viewer and session handling are unchanged. The export route match was rewritten without behaviour change, so it passes stricter TypeScript settings.
 - `src/api.ts`: the real client is now `httpApi`. `api` selects the mock only when `VITE_CLINIC_MOCK=true`. `signal` is passed as `signal ?? null`, which has the same runtime behaviour and also compiles under `exactOptionalPropertyTypes`.
@@ -35,6 +37,6 @@ The mock mirrors these backend rules:
 
 The mock does not implement the following:
 - **Real cookies or sessions.** The mock "session" lives only in the open tab's memory and is never written to browser storage. Reloading the page signs you out. Opening an export's "Open JSON" link in a new tab returns **401 Sign in required**, because the new tab has no session. The real backend shows the JSON because the cookie is shared. The BroadcastChannel sign-out reload is still in the code but can't be shown with the mock.
-- **Access-log filters and sort.** The mock records login, logout, list, view and export events in memory, but ignores every filter and the sort order (always newest first).
-- **Persistence.** Nothing is saved, and there are no real password hashes. The mock accepts the public demo password shown on the sign-in screen.
+- Access-log filters and sort now work in the preview adapter, including volunteer-account actions and target-account filters. These remain in-memory demonstration events.
+- **Persistence.** Nothing is saved across reloads, and there are no real password hashes. Seeded accounts use the public demo password; accounts created in the preview use their selected password within that tab's memory only.
 - **The mock is not a security boundary.** Real authorization stays in the backend.

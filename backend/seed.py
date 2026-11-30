@@ -4,7 +4,7 @@ import random
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from backend.db import DEFAULT_DB_PATH, ROOT, connect, hash_password
+from backend.db import DEFAULT_DB_PATH, ROOT, VOLUNTEER_LOG_SCHEMA, connect, hash_password
 
 
 FIXTURE_PATH = ROOT / "data" / "seed.json"
@@ -35,7 +35,8 @@ CREATE TABLE users (
     password_hash TEXT NOT NULL,
     first_name TEXT NOT NULL,
     last_name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('manager', 'volunteer'))
+    role TEXT NOT NULL CHECK (role IN ('manager', 'volunteer')),
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))
 );
 
 CREATE TABLE patients (
@@ -79,6 +80,7 @@ CREATE TABLE activity_logs (
 );
 CREATE INDEX idx_activity_logs_time ON activity_logs(occurred_at, id);
 """
+SCHEMA += ";\n".join(VOLUNTEER_LOG_SCHEMA) + ";\n"
 
 
 def build_fixture() -> dict:

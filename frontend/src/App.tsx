@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import AccessLogs from './AccessLogs'
+import PatientForm from './PatientForm'
+import Visits from './Visits'
+import Volunteers from './Volunteers'
 import {
   ArrowDownToLine,
   ArrowRight,
-  CalendarDays,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +15,9 @@ import {
   LoaderCircle,
   LockKeyhole,
   LogOut,
+  Pencil,
+  Plus,
+  Search,
   ShieldCheck,
   UserRound,
   UsersRound,
@@ -27,6 +32,7 @@ import {
   type PatientDetail,
   type RecordPage,
   type User,
+  type Volunteer,
   type Visit,
 } from './api'
 
@@ -60,17 +66,6 @@ function birthDate(value: string): string {
   return new Intl.DateTimeFormat('en-US', {
     year: 'numeric', month: 'short', day: 'numeric',
   }).format(new Date(year, month - 1, day))
-}
-
-function visitDate(value: string): string {
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-    timeZone: 'America/New_York',
-  }).format(new Date(value))
-}
-
-function titleCase(value: string): string {
-  return value.replace(/\b\w/g, (letter) => letter.toUpperCase())
 }
 
 function ClinicBrand() {
@@ -133,7 +128,7 @@ function LoginScreen({ onLogin, serviceError }: {
                 className="field"
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
-                placeholder="First name"
+                placeholder="Your username"
                 required
               />
             </div>
@@ -186,13 +181,6 @@ function LoginScreen({ onLogin, serviceError }: {
   )
 }
 
-const STATUS_STYLE: Record<Visit['status'], { badge: string; dot: string }> = {
-  scheduled: { badge: 'border-blue-200 bg-blue-50 text-blue-800', dot: 'bg-blue-600' },
-  arrived: { badge: 'border-emerald-200 bg-emerald-50 text-emerald-800', dot: 'bg-emerald-600' },
-  missed: { badge: 'border-amber-200 bg-amber-50 text-amber-900', dot: 'bg-amber-500' },
-  cancelled: { badge: 'border-slate-200 bg-slate-100 text-slate-700', dot: 'bg-slate-400' },
-}
-
 function accountName(id: number | null): string {
   return id === null ? 'Unassigned' : ACCOUNT_NAMES[id] ?? `User #${id}`
 }
@@ -205,28 +193,6 @@ function initials(first: string, last: string): string {
   return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase()
 }
 
-function VisitRow({ visit }: { visit: Visit }) {
-  const style = STATUS_STYLE[visit.status]
-  return (
-    <li className="relative pb-5 pl-6 last:pb-0">
-      <span aria-hidden="true" className={`absolute left-0 top-1.5 size-2.5 rounded-full ring-4 ring-white ${style.dot}`} />
-      <div className="rounded-md border border-slate-200 bg-white p-3.5">
-        <div className="flex items-start justify-between gap-3">
-          <p className="min-w-0 text-sm font-semibold text-[#18302e]">
-            <span className="font-medium text-slate-500">Reason for visit: </span>{titleCase(visit.reason)}
-          </p>
-          <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>{titleCase(visit.status)}</span>
-        </div>
-        <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600">
-          <CalendarDays aria-hidden="true" size={13} className="shrink-0" />
-          <time dateTime={visit.scheduled_at}>{visitDate(visit.scheduled_at)}</time>
-        </p>
-        <p className="mt-1 text-xs text-slate-500">Recorded by {accountName(visit.recorded_by_user_id)}</p>
-      </div>
-    </li>
-  )
-}
-
 type DetailError = { message: string; status: number }
 
 function detailErrorTitle(error: DetailError): string {
@@ -236,22 +202,38 @@ function detailErrorTitle(error: DetailError): string {
   return 'Record could not be loaded'
 }
 
-function PatientPanel({ detail, loading, error, onClose }: {
+function PatientPanel({ detail, loading, error, onClose, creating, user, onSaved, onExpired, onVisitSaved, onAccessLost, accountName }: {
   detail: PatientDetail | null
   loading: boolean
   error: DetailError | null
   onClose: () => void
+  creating: boolean
+  user: User
+  onSaved: (patient: Patient) => void
+  onExpired: () => void
+  onVisitSaved: (visit: Visit) => void
+  onAccessLost: (message: string) => void
+  accountName: (id: number | null) => string
 }) {
   const panelRef = useRef<HTMLElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
+  const [editing, setEditing] = useState(creating)
+  const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
+  const onBusy = useCallback((busy: boolean) => { savingRef.current = busy; setSaving(busy) }, [])
+
+  useEffect(() => {
+    if (!editing) closeRef.current?.focus()
+  }, [editing, error])
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    closeRef.current?.focus()
+    if (creating) panelRef.current?.querySelector<HTMLInputElement>('input')?.focus()
+    else closeRef.current?.focus()
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') { onClose(); return }
+      if (event.key === 'Escape') { if (!savingRef.current) onClose(); return }
       if (event.key !== 'Tab' || !panelRef.current) return
-      const focusable = panelRef.current.querySelectorAll<HTMLElement>('button, [href], [tabindex]:not([tabindex="-1"])')
+      const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>('button, input, select, [href], [tabindex]:not([tabindex="-1"])')).filter(element => !element.matches(':disabled'))
       const first = focusable[0]
       const last = focusable[focusable.length - 1]
       if (!first || !last) return
@@ -266,23 +248,24 @@ function PatientPanel({ detail, loading, error, onClose }: {
       document.body.style.overflow = overflow
       opener?.focus()
     }
-  }, [onClose])
+  }, [onClose, creating])
 
   const title = detail ? `${detail.patient.first_name} ${detail.patient.last_name}` : 'Patient details'
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
-      <div aria-hidden="true" onClick={onClose} className="absolute inset-0 bg-[#102a28]/40" />
+      <div aria-hidden="true" onClick={() => { if (!savingRef.current) onClose() }} className="absolute inset-0 bg-[#102a28]/40" />
       <aside ref={panelRef} role="dialog" aria-modal="true" aria-labelledby="patient-panel-title" className="relative flex h-full w-full flex-col bg-[#f6f8f7] shadow-2xl sm:max-w-[480px] sm:border-l sm:border-slate-200">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5 sm:px-6">
-          <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">Patient record</p>
-          <button ref={closeRef} type="button" title="Close details" aria-label="Close patient details" onClick={onClose} className="icon-button">
+          <p className="text-xs font-semibold uppercase tracking-wide text-teal-700">{creating ? 'Patient intake' : 'Patient record'}</p>
+          <button ref={closeRef} disabled={saving} type="button" title="Close details" aria-label="Close patient details" onClick={onClose} className="icon-button">
             <X aria-hidden="true" size={19} />
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {loading && (
+          {editing && (creating || detail) && <PatientForm patient={creating ? null : detail!.patient} user={user} onExpired={onExpired} onBusy={onBusy} onSaved={patient => { setEditing(false); onSaved(patient) }} onCancel={() => { if (creating) onClose(); else { setEditing(false); closeRef.current?.focus() } }} />}
+          {!editing && loading && (
             <div role="status" className="space-y-4 px-5 py-6 sm:px-6">
               <span className="sr-only">Loading record</span>
               <div className="flex items-center gap-4"><div className="size-14 animate-pulse rounded-md bg-slate-200" /><div className="flex-1 space-y-2"><div className="h-5 w-2/3 animate-pulse rounded bg-slate-200" /><div className="h-3 w-1/3 animate-pulse rounded bg-slate-200" /></div></div>
@@ -291,14 +274,14 @@ function PatientPanel({ detail, loading, error, onClose }: {
             </div>
           )}
 
-          {error && (
+          {!editing && error && (
             <div role="alert" className="m-5 flex gap-3 rounded-md border border-rose-200 bg-rose-50 p-4 text-sm text-rose-900 sm:m-6">
               {error.status === 403 ? <LockKeyhole aria-hidden="true" size={18} className="mt-0.5 shrink-0" /> : <CircleAlert aria-hidden="true" size={18} className="mt-0.5 shrink-0" />}
               <div><p className="font-semibold">{detailErrorTitle(error)}</p><p className="mt-0.5">{error.message}</p></div>
             </div>
           )}
 
-          {detail && (
+          {!editing && detail && (
             <>
               <section className="border-b border-slate-200 bg-white px-5 pb-6 pt-6 sm:px-6">
                 <div className="flex items-center gap-4">
@@ -314,31 +297,20 @@ function PatientPanel({ detail, loading, error, onClose }: {
                   <div className="bg-white p-3.5"><dt className="text-xs font-medium text-slate-500">Date of birth</dt><dd className="mt-1 text-sm font-semibold text-[#18302e]">{birthDate(detail.patient.birth_date)}</dd></div>
                   <div className="bg-white p-3.5"><dt className="text-xs font-medium text-slate-500">Assigned volunteer</dt><dd className="mt-1 truncate text-sm font-semibold text-[#18302e]">{accountName(detail.patient.assigned_volunteer_id)}</dd></div>
                 </dl>
+                <button type="button" disabled={saving} onClick={() => setEditing(true)} className="mt-4 inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-semibold hover:bg-slate-50"><Pencil aria-hidden="true" size={15} />Edit patient</button>
               </section>
 
-              <section aria-labelledby="visits-heading" className="px-5 py-6 sm:px-6">
-                <div className="mb-4 flex items-baseline justify-between gap-3">
-                  <h3 id="visits-heading" className="text-sm font-semibold text-[#18302e]">Visits</h3>
-                  <span className="text-xs text-slate-500">{detail.visits.length} total</span>
-                </div>
-                {detail.visits.length ? (
-                  <ol className="relative before:absolute before:bottom-2 before:left-[4.5px] before:top-2 before:w-px before:bg-slate-200">
-                    {detail.visits.map((visit) => <VisitRow key={visit.id} visit={visit} />)}
-                  </ol>
-                ) : (
-                  <p className="rounded-md border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">No visits recorded for this patient.</p>
-                )}
-              </section>
+              <Visits patient={detail.patient} visits={detail.visits} user={user} onSaved={onVisitSaved} onExpired={onExpired} onAccessLost={onAccessLost} onBusy={onBusy} busy={saving} accountName={accountName} />
             </>
           )}
-          {!detail && <h2 id="patient-panel-title" className="sr-only">{title}</h2>}
+          {!editing && !detail && <h2 id="patient-panel-title" className="sr-only">{title}</h2>}
         </div>
       </aside>
     </div>
   )
 }
 
-function PatientRow({ patient, active, onOpen }: { patient: Patient; active: boolean; onOpen: () => void }) {
+function PatientRow({ patient, active, onOpen, accountName }: { patient: Patient; active: boolean; onOpen: () => void; accountName: (id: number | null) => string }) {
   const name = `${patient.first_name} ${patient.last_name}`
   return (
     <li>
@@ -375,6 +347,8 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
   const [recordsLoading, setRecordsLoading] = useState(true)
   const [recordsError, setRecordsError] = useState('')
   const [activePatient, setActivePatient] = useState<number | null>(null)
+  const [creatingPatient, setCreatingPatient] = useState(false)
+  const [patientNotice, setPatientNotice] = useState('')
   const [detail, setDetail] = useState<PatientDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<DetailError | null>(null)
@@ -382,13 +356,46 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
   const [exportState, setExportState] = useState<ExportState>(null)
   const [signOutBusy, setSignOutBusy] = useState(false)
   const [view, setView] = useState('records')
+  const [accountBusy, setAccountBusy] = useState(false)
+  const [directory, setDirectory] = useState<Volunteer[]>([])
+  const [directoryRevision, setDirectoryRevision] = useState(0)
+  const [assignmentFilter, setAssignmentFilter] = useState('all')
+  const [nameInput, setNameInput] = useState('')
+  const [nameSearch, setNameSearch] = useState('')
+  const [directoryLoading, setDirectoryLoading] = useState(user.role === 'manager')
+  const [directoryError, setDirectoryError] = useState('')
+
+  useEffect(() => {
+    if (user.role !== 'manager') return
+    const controller = new AbortController()
+    setDirectoryLoading(true)
+    setDirectoryError('')
+    api.volunteers(true, controller.signal).then(data => setDirectory(data.items)).catch((cause: unknown) => {
+      if (controller.signal.aborted) return
+      if (cause instanceof ApiError && cause.status === 401) onExpired()
+      else setDirectoryError(messageFrom(cause))
+    }).finally(() => { if (!controller.signal.aborted) setDirectoryLoading(false) })
+    return () => controller.abort()
+  }, [user.role, directoryRevision, onExpired])
+
+  function displayAccountName(id: number | null): string {
+    if (id === user.id) return `${user.first_name} ${user.last_name}`
+    const account = directory.find(item => item.id === id)
+    return account ? `${account.first_name} ${account.last_name}${account.is_active ? '' : ' (inactive)'}` : accountName(id)
+  }
+
+  function accountsChanged() { setDirectoryRevision(value => value + 1) }
 
   useEffect(() => {
     const controller = new AbortController()
     setRecordsLoading(true)
     setRecordsError('')
-    api.records(page, PAGE_SIZE, controller.signal)
-      .then(setRecords)
+    api.records(page, PAGE_SIZE, controller.signal, user.role === 'manager' ? assignmentFilter : 'all', nameSearch)
+      .then(data => {
+        const lastPage = Math.max(1, Math.ceil(data.total / PAGE_SIZE))
+        if (page > lastPage) setPage(lastPage)
+        else setRecords(data)
+      })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return
         if (cause instanceof ApiError && cause.status === 401) onExpired()
@@ -396,7 +403,13 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
       })
       .finally(() => { if (!controller.signal.aborted) setRecordsLoading(false) })
     return () => controller.abort()
-  }, [page, reload, onExpired])
+  }, [page, reload, assignmentFilter, nameSearch, user.role, onExpired])
+
+  function applyNameSearch(value: string) {
+    const search = value.trim().replace(/\s+/g, ' ')
+    setNameInput(search)
+    if (search !== nameSearch) { setPage(1); setRecords(null); setNameSearch(search) }
+  }
 
   async function openPatient(id: number) {
     setActivePatient(id)
@@ -413,7 +426,37 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
     }
   }
 
-  const closePatient = useCallback(() => setActivePatient(null), [])
+  const closePatient = useCallback(() => { setActivePatient(null); setCreatingPatient(false) }, [])
+
+  function patientSaved(patient: Patient) {
+    const created = creatingPatient
+    setCreatingPatient(false)
+    setActivePatient(patient.id)
+    setDetail(previous => ({ patient, visits: previous?.patient.id === patient.id ? previous.visits : [] }))
+    setDetailError(null)
+    setDetailLoading(false)
+    setPatientNotice(`${patient.first_name} ${patient.last_name} ${created ? 'created' : 'updated'} successfully.`)
+    setReload(value => value + 1)
+    const matchesFilter = assignmentFilter === 'all' || (assignmentFilter === 'unassigned'
+      ? patient.assigned_volunteer_id === null : patient.assigned_volunteer_id === Number(assignmentFilter))
+    const matchesSearch = nameSearch.toLowerCase().split(/\s+/).filter(Boolean)
+      .every(term => `${patient.first_name} ${patient.last_name}`.toLowerCase().includes(term))
+    if (created && matchesFilter && matchesSearch) setPage(Math.ceil(((records?.total ?? 0) + 1) / PAGE_SIZE))
+  }
+
+  function visitSaved(visit: Visit) {
+    setDetail(previous => previous?.patient.id === visit.patient_id ? {
+      ...previous,
+      visits: [...previous.visits.filter(item => item.id !== visit.id), visit]
+        .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id - b.id),
+    } : previous)
+  }
+
+  function visitAccessLost(message: string) {
+    setDetail(null)
+    setDetailError({ message, status: 403 })
+    setReload(value => value + 1)
+  }
 
   async function createExport() {
     setExportBusy(true)
@@ -464,21 +507,21 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
             <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-full bg-blue-50 text-sm font-semibold text-blue-800">
               {initials(user.first_name, user.last_name)}
             </span>
-            <button type="button" onClick={signOut} disabled={signOutBusy} title="Sign out" aria-label="Sign out" className="icon-button">
+            <button type="button" onClick={signOut} disabled={signOutBusy || accountBusy} title="Sign out" aria-label="Sign out" className="icon-button">
               {signOutBusy ? <LoaderCircle aria-hidden="true" size={18} className="animate-spin" /> : <LogOut aria-hidden="true" size={18} />}
             </button>
           </div>
         </div>
         {isManager && (
-          <nav aria-label="Workspace views" className="mx-auto flex max-w-7xl gap-6 px-4 sm:px-7">
-            {[['records', 'Patient records'], ['logs', 'Access logs']].map(([id, label]) => (
-              <button key={id} type="button" aria-current={view === id ? 'page' : undefined} onClick={() => setView(id ?? 'records')} className={`-mb-px border-b-2 py-3 text-sm font-semibold transition-colors ${view === id ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-[#18302e]'}`}>{label}</button>
+          <nav aria-label="Workspace views" className="mx-auto flex max-w-7xl gap-4 overflow-x-auto overflow-y-hidden whitespace-nowrap px-4 sm:gap-6 sm:px-7">
+            {[['records', 'Patient records'], ['volunteers', 'Volunteers'], ['logs', 'Access logs']].map(([id, label]) => (
+              <button key={id} type="button" disabled={accountBusy} aria-current={view === id ? 'page' : undefined} onClick={() => setView(id ?? 'records')} className={`-mb-px shrink-0 border-b-2 py-3 text-sm font-semibold transition-colors ${view === id ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-[#18302e]'}`}>{label}</button>
             ))}
           </nav>
         )}
       </header>
 
-      {view === 'logs' && isManager ? <AccessLogs onExpired={onExpired} /> : (
+      {view === 'volunteers' && isManager ? <Volunteers onExpired={onExpired} onChanged={accountsChanged} onBusy={setAccountBusy} /> : view === 'logs' && isManager ? <AccessLogs onExpired={onExpired} /> : (
         <main className="mx-auto max-w-7xl px-4 pb-16 pt-7 sm:px-7 sm:pt-9">
           <div className="grid gap-5 sm:flex sm:items-end sm:justify-between">
             <div className="min-w-0">
@@ -487,14 +530,19 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
               <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
                 <span>{isManager ? 'All clinic patients' : 'Patients assigned to you'}</span>
                 <span aria-hidden="true" className="text-slate-300">|</span>
-                <span className="inline-flex items-center gap-1.5"><CalendarDays aria-hidden="true" size={14} /> October 1–7, 2026</span>
+                <span>Synthetic demonstration data</span>
               </p>
             </div>
+            <div className="flex flex-wrap gap-3">
+            <button type="button" onClick={() => { setDetail(null); setDetailError(null); setActivePatient(null); setCreatingPatient(true) }} className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold hover:bg-slate-50"><Plus aria-hidden="true" size={17} />New patient</button>
             <button type="button" onClick={createExport} disabled={exportBusy} className="primary-button justify-center sm:min-w-[156px]">
               {exportBusy ? <LoaderCircle aria-hidden="true" size={17} className="animate-spin" /> : isManager ? <ArrowDownToLine aria-hidden="true" size={17} /> : <LockKeyhole aria-hidden="true" size={17} />}
               Export JSON
             </button>
+            </div>
           </div>
+
+          {patientNotice && <div role="status" className="mt-6 flex items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"><span className="flex items-center gap-2"><Check aria-hidden="true" size={17} />{patientNotice}</span><button type="button" aria-label="Dismiss patient notification" onClick={() => setPatientNotice('')} className="icon-button"><X size={17} aria-hidden="true" /></button></div>}
 
           {exportState && (
             <div role="status" className={`mt-6 flex flex-wrap items-center justify-between gap-4 rounded-md border px-4 py-3.5 text-sm ${exportState.kind === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : exportState.kind === 'denied' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-rose-200 bg-rose-50 text-rose-900'}`}>
@@ -512,6 +560,27 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
           )}
 
           <section aria-labelledby="patients-heading" className="mt-7 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+            <form role="search" aria-label="Find patients" onSubmit={event => { event.preventDefault(); applyNameSearch(nameInput) }} className="flex flex-wrap items-end gap-3 border-b border-slate-200 bg-[#f8faf9] px-4 py-4 sm:px-5">
+              <label className="block min-w-0 grow text-sm font-medium">Search patients
+                <input type="search" className="field mt-1.5" placeholder="First name, last name, or full name" maxLength={100} value={nameInput} onChange={event => setNameInput(event.target.value)} />
+              </label>
+              <button type="submit" className="primary-button"><Search size={16} aria-hidden="true" />Search</button>
+              {(nameInput || nameSearch) && <button type="button" onClick={() => applyNameSearch('')} className="min-h-[42px] rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold hover:bg-slate-50">Clear search</button>}
+            </form>
+            {isManager && <div className="border-b border-slate-200 bg-[#f8faf9] px-4 py-4 sm:px-5">
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <label className="block w-full text-sm font-medium sm:max-w-xs">Patient assignment
+                  <select className="field mt-1.5" value={assignmentFilter} onChange={event => { setAssignmentFilter(event.target.value); setPage(1); setRecords(null) }}>
+                    <option value="all">All patients</option>
+                    <option value="unassigned">Unassigned patients</option>
+                    {directory.map(volunteer => <option key={volunteer.id} value={volunteer.id}>{volunteer.first_name} {volunteer.last_name}{volunteer.is_active ? '' : ' (inactive)'}</option>)}
+                  </select>
+                </label>
+                <p className="text-xs text-slate-500">Export JSON includes all clinic patients.</p>
+              </div>
+              {directoryLoading && <p role="status" className="mt-2 text-xs text-slate-500">Loading volunteer options…</p>}
+              {directoryError && <p role="alert" className="mt-2 text-sm text-rose-800">Unable to load volunteer options: {directoryError} <button type="button" className="font-semibold underline" onClick={accountsChanged}>Retry</button></p>}
+            </div>}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5">
               <div className="flex items-center gap-2.5">
                 <h2 id="patients-heading" className="text-base font-semibold text-[#18302e]">Patients</h2>
@@ -544,13 +613,13 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
               </div>
             ) : records?.items.length ? (
               <ul aria-label={`Patients, page ${page} of ${pageCount}`}>
-                {records.items.map((patient) => <PatientRow key={patient.id} patient={patient} active={activePatient === patient.id} onOpen={() => openPatient(patient.id)} />)}
+                {records.items.map((patient) => <PatientRow key={patient.id} patient={patient} active={activePatient === patient.id} onOpen={() => openPatient(patient.id)} accountName={displayAccountName} />)}
               </ul>
             ) : (
               <div className="flex min-h-52 flex-col items-center justify-center gap-2 px-6 text-center text-sm text-slate-500">
                 <UserRound aria-hidden="true" size={24} className="text-slate-400" />
                 <p className="font-medium text-[#18302e]">No patients to show</p>
-                <p>{isManager ? 'There are no patient records yet.' : 'No patients assigned to this account.'}</p>
+                <p>{nameSearch ? 'No patients match your search and current access or assignment filter.' : isManager ? assignmentFilter === 'all' ? 'There are no patient records yet.' : 'No patients match this assignment filter.' : 'No patients assigned to this account.'}</p>
               </div>
             )}
 
@@ -566,7 +635,7 @@ function RecordsWorkspace({ user, onSignOut, onExpired }: {
         </main>
       )}
 
-      {activePatient !== null && <PatientPanel detail={detail} loading={detailLoading} error={detailError} onClose={closePatient} />}
+      {(creatingPatient || activePatient !== null) && <PatientPanel key={creatingPatient ? 'new' : activePatient} creating={creatingPatient} user={user} detail={detail} loading={detailLoading} error={detailError} onClose={closePatient} onSaved={patientSaved} onExpired={onExpired} onVisitSaved={visitSaved} onAccessLost={visitAccessLost} accountName={displayAccountName} />}
     </div>
   )
 }
