@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.seed import FIXTURE_PATH, load_database
+from patient_helpers import CONTACT_FIELDS, patient_summary
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def test_manager_patient_assignment_filters_and_pagination(clients):
             assert response.status_code == 200
             assert response.json()["total"] == len(expected)
             found.extend(response.json()["items"])
-        assert found == expected
+        assert found == [patient_summary(patient) for patient in expected]
     assert manager.get("/api/records?assigned_volunteer_id=99999").json()["total"] == 0
     assert manager.get("/api/records?assigned_volunteer_id=0").status_code == 422
     assert manager.get("/api/records?assigned_volunteer_id=2&unassigned=true").status_code == 400
@@ -78,7 +79,7 @@ def test_patient_name_search_combines_with_assignment_and_pagination(clients):
                 assert response.status_code == 200
                 assert response.json()["total"] == len(expected)
                 found.extend(response.json()["items"])
-            assert found == expected
+            assert found == [patient_summary(patient) for patient in expected]
     assert manager.get("/api/records", params={"search": "x" * 101}).status_code == 422
 
 
@@ -87,10 +88,11 @@ def test_name_search_treats_punctuation_and_sql_as_literal_text(clients):
     login(manager, "andy")
     patient = manager.post("/api/records", json={
         "first_name": "Anne-Marie", "last_name": "O'Neil_%", "birth_date": "1990-01-01",
+        **CONTACT_FIELDS,
     }).json()
     for search in ("anne o'neil", "%", "_"):
         response = manager.get("/api/records", params={"search": search}).json()
-        assert response["items"] == [patient]
+        assert response["items"] == [patient_summary(patient)]
         assert response["total"] == 1
     assert manager.get("/api/records", params={"search": "' OR 1=1 --"}).json()["total"] == 0
     assert manager.get("/api/records").json()["total"] == 201
@@ -104,6 +106,7 @@ def test_volunteer_name_search_cannot_reveal_other_patients_or_counts(clients):
     for assignment in (None, 2, 3):
         manager.post("/api/records", json={
             "first_name": "Private", "last_name": "SearchExample", "birth_date": "1990-01-01",
+            **CONTACT_FIELDS,
             "assigned_volunteer_id": assignment,
         })
     assert manager.get("/api/records", params={"search": "PRIVATE search"}).json()["total"] == 3

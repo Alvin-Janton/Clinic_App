@@ -7,6 +7,7 @@ from backend.app import COOKIE_NAME, create_app
 from backend.db import connect, verify_password
 from backend.migrate import migrate_database
 from backend import seed
+from patient_helpers import CONTACT_FIELDS
 
 
 @pytest.fixture
@@ -42,6 +43,7 @@ def test_manager_creates_volunteer_with_private_hashed_password(clinic):
     assert anonymous.get("/api/me").json() == user
     assigned = manager.post("/api/records", json={
         "first_name": "Assigned", "last_name": "Patient", "birth_date": "1990-01-01", "assigned_volunteer_id": user["id"],
+        **CONTACT_FIELDS,
     }).json()
     assert anonymous.get(f"/api/records/{assigned['id']}").status_code == 200
     assert "password_hash" not in manager.get("/api/volunteers?include_inactive=true").text
@@ -117,6 +119,7 @@ def test_deactivation_revokes_all_sessions_and_preserves_history(clinic):
         assert inactive["is_active"] is False
         assert manager.post("/api/records", json={
             "first_name": "Denied", "last_name": "Assignment", "birth_date": "1990-01-01", "assigned_volunteer_id": 2,
+            **CONTACT_FIELDS,
         }).status_code == 422
         other_patient = next(row for row in manager.get("/api/records").json()["items"] if row["assigned_volunteer_id"] != 2)
         assert manager.patch(f"/api/records/{other_patient['id']}", json={"assigned_volunteer_id": 2}).status_code == 422

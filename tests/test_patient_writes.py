@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.seed import load_database
+from patient_helpers import CONTACT_FIELDS, patient_summary
 
 
 @pytest.fixture
@@ -19,7 +20,7 @@ def clinic(tmp_path):
 
 
 def patient(**overrides):
-    return {"first_name": " New ", "last_name": "Patient", "birth_date": "1990-02-10", **overrides}
+    return {"first_name": " New ", "last_name": "Patient", "birth_date": "1990-02-10", **CONTACT_FIELDS, **overrides}
 
 
 def test_patient_writes_require_login(clinic):
@@ -34,8 +35,9 @@ def test_manager_creates_edits_and_persists_patient(clinic):
     created = manager.post("/api/records", json=patient(assigned_volunteer_id=2))
     assert created.status_code == 201
     record = created.json()
-    assert record == {"id": 201, "first_name": "New", "last_name": "Patient",
+    assert patient_summary(record) == {"id": 201, "first_name": "New", "last_name": "Patient",
                       "birth_date": "1990-02-10", "assigned_volunteer_id": 2}
+    assert record["phone_number"] == "+13055550101"
     assert manager.get("/api/records/201").json() == {"patient": record, "visits": []}
     assert manager.get("/api/records").json()["total"] == 201
     updated = manager.patch("/api/records/201", json={"last_name": " Updated ", "birth_date": "1988-02-29"})
@@ -78,7 +80,7 @@ def test_volunteer_cannot_set_assignment_even_to_self_or_null(clinic, assignment
         "first_name": "Must not change", "assigned_volunteer_id": assignment,
     })
     assert response.status_code == 403
-    assert manager.get(f"/api/records/{own['id']}").json()["patient"] == own
+    assert patient_summary(manager.get(f"/api/records/{own['id']}").json()["patient"]) == own
     assert manager.get("/api/records").json()["total"] == 200
 
 

@@ -2,16 +2,18 @@ import secrets
 import time
 from contextlib import closing
 from pathlib import Path
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from backend.db import DEFAULT_DB_PATH, connect, hash_password, verify_password
+from backend.patient_models import PatientName, PatientCreate, PatientUpdate
+from backend.profile_api import register_profile_routes
 
 
 COOKIE_NAME = "clinic_session"
@@ -21,10 +23,6 @@ SESSION_SECONDS = 60 * 60
 class LoginInput(BaseModel):
     username: str
     password: str
-
-
-PatientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-VolunteerId = Annotated[int, Field(strict=True, gt=0)]
 
 
 class VolunteerCreate(BaseModel):
@@ -46,39 +44,6 @@ class VolunteerCreate(BaseModel):
         if not value.get_secret_value().strip():
             raise ValueError("Password cannot contain only whitespace")
         return value
-
-
-class PatientInput(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    @field_validator("first_name", "last_name", "birth_date", check_fields=False)
-    @classmethod
-    def required_patient_values(cls, value):
-        if value is None:
-            raise ValueError("Patient names and birth date cannot be null")
-        if isinstance(value, date) and value > datetime.now(timezone.utc).date():
-            raise ValueError("Birth date cannot be in the future")
-        return value
-
-
-class PatientCreate(PatientInput):
-    first_name: PatientName
-    last_name: PatientName
-    birth_date: date
-    assigned_volunteer_id: VolunteerId | None = None
-
-
-class PatientUpdate(PatientInput):
-    first_name: PatientName | None = None
-    last_name: PatientName | None = None
-    birth_date: date | None = None
-    assigned_volunteer_id: VolunteerId | None = None
-
-    @model_validator(mode="after")
-    def require_changes(self):
-        if not self.model_fields_set:
-            raise ValueError("Supply at least one patient field to update")
-        return self
 
 
 VisitStatus = Literal["scheduled", "arrived", "missed", "cancelled"]
@@ -137,21 +102,48 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         is_login = path == "/api/login" and request.method == "POST"
         is_logout = path == "/api/logout" and request.method == "POST"
         is_records = path == "/api/records" and request.method in ("GET", "POST")
-        is_patient = path.startswith("/api/records/") and request.method in ("GET", "PATCH")
         parts = path.split("/")
+        is_profile = (len(parts) >= 5 and parts[:3] == ["", "api", "records"]
+                      and parts[4] in ("contacts", "medications")
+                      and request.method in ("GET", "POST", "PATCH", "PUT", "DELETE"))
+        is_overview = path == "/api/overview" and request.method == "GET"
+        is_visit_list = path == "/api/visits" and request.method == "GET"
+        is_patient = (len(parts) == 4 and parts[:3] == ["", "api", "records"]
+                      and request.method in ("GET", "PATCH"))
         is_account_create = path == "/api/volunteers" and request.method == "POST"
         is_account_deactivate = (len(parts) == 5 and parts[:3] == ["", "api", "volunteers"]
                                  and parts[4] == "deactivate" and request.method == "POST")
         is_account = is_account_create or is_account_deactivate
         is_visit = (len(parts) >= 5 and parts[:3] == ["", "api", "records"]
                     and parts[4] == "visits" and request.method in ("POST", "PATCH"))
-        if not (is_export or is_login or is_logout or is_records or is_patient or is_visit or is_account):
+        if not (is_export or is_login or is_logout or is_records or is_patient or is_visit or is_account
+                or is_profile or is_overview or is_visit_list):
             return await call_next(request)
+        event_type = "patient"
+        if is_login or is_logout:
+            event_type, action = "authentication", "login" if is_login else "logout"
+        elif is_profile and parts[4] == "contacts":
+            event_type = "contact"
+            action = {"GET": "list_contacts", "POST": "create_contact", "PATCH": "update_contact",
+                      "DELETE": "delete_contact"}.get(request.method, "other")
+        elif is_profile:
+            event_type = "medication"
+            action = {"GET": "view_medications", "PUT": "save_medications"}.get(request.method, "other")
+        elif is_overview:
+            event_type, action = "overview", "view_overview"
+        elif is_visit_list:
+            event_type, action = "visit", "list_visits"
+        elif is_visit:
+            action = "create_visit" if request.method == "POST" else "update_visit_status"
+        else:
+            action = ("create" if request.method == "POST" else "update" if request.method == "PATCH"
+                      else "list" if is_records else "view")
         occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
         status_code = 500
         try:
             response = await call_next(request)
             status_code = response.status_code
+            response.headers.setdefault("Cache-Control", "no-store")
             return response
         finally:
             # Capture denied requests too; authentication can fail before a route runs.
@@ -174,7 +166,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
                         )
                         return
                     if not is_export:
-                        raw_id = parts[3] if is_visit else path.rsplit("/", 1)[-1] if is_patient else ""
+                        raw_id = parts[3] if is_visit or is_profile or is_patient else ""
                         patient_id = getattr(request.state, "patient_id", None)
                         if patient_id is None:
                             patient_id = int(raw_id) if raw_id.isascii() and raw_id.isdecimal() and len(raw_id) < 19 else None
@@ -182,13 +174,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
                             "INSERT INTO activity_logs (occurred_at, user_id, event_type, action, "
                             "status_code, attempted_username, patient_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
                             (occurred_at, getattr(request.state, "user_id", None),
-                             "authentication" if is_login or is_logout else "patient",
-                             "login" if is_login else "logout" if is_logout
-                             else "create_visit" if is_visit and request.method == "POST"
-                             else "update_visit_status" if is_visit
-                             else "create" if request.method == "POST"
-                             else "update" if request.method == "PATCH"
-                             else "list" if is_records else "view",
+                             event_type, action,
                              status_code, getattr(request.state, "attempted_username", None), patient_id),
                         )
                         return
@@ -243,8 +229,10 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         anonymous: bool = False,
         outcome: Literal["success", "failure"] | None = None,
         action: Literal["create", "update", "view", "other", "login", "logout", "list",
-                        "create_visit", "update_visit_status", "create_volunteer", "deactivate_volunteer"] | None = None,
-        event_type: Literal["export", "authentication", "patient", "volunteer_account"] | None = None,
+                        "create_visit", "update_visit_status", "create_volunteer", "deactivate_volunteer",
+                        "list_contacts", "create_contact", "update_contact", "delete_contact",
+                        "view_medications", "save_medications", "view_overview", "list_visits"] | None = None,
+        event_type: Literal["export", "authentication", "patient", "volunteer_account", "contact", "medication", "overview", "visit"] | None = None,
         target_user_id: int | None = Query(None, ge=1),
         order: Literal["newest", "oldest"] = "newest",
         page: int = Query(1, ge=1),
@@ -424,12 +412,15 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         if user["role"] != "manager" and "assigned_volunteer_id" in payload.model_fields_set:
             raise HTTPException(status_code=403, detail="Only managers can set volunteer assignments")
         volunteer_id = payload.assigned_volunteer_id if user["role"] == "manager" else user["id"]
+        values = payload.model_dump(mode="json")
+        values["assigned_volunteer_id"] = volunteer_id
         with closing(connect(database_path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
             check_assignment(connection, volunteer_id)
+            columns = ", ".join(values)
+            placeholders = ", ".join("?" for _ in values)
             cursor = connection.execute(
-                "INSERT INTO patients (first_name, last_name, birth_date, assigned_volunteer_id) "
-                "VALUES (?, ?, ?, ?)",
-                (payload.first_name, payload.last_name, payload.birth_date.isoformat(), volunteer_id),
+                f"INSERT INTO patients ({columns}) VALUES ({placeholders})", tuple(values.values()),
             )
             row = connection.execute("SELECT * FROM patients WHERE id = ?", (cursor.lastrowid,)).fetchone()
         request.state.patient_id = row["id"]
@@ -509,9 +500,9 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
     ) -> dict:
         user = identity[1]
         with closing(connect(request.app.state.database_path)) as connection:
+            connection.execute("BEGIN")
             row = connection.execute(
-                "SELECT id, first_name, last_name, birth_date, assigned_volunteer_id "
-                "FROM patients WHERE id = ?",
+                "SELECT * FROM patients WHERE id = ?",
                 (patient_id,),
             ).fetchone()
             if row is None:
@@ -533,6 +524,8 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
             raise HTTPException(status_code=404, detail="Patient not found")
         if user["role"] != "manager" and patient["assigned_volunteer_id"] != user["id"]:
             raise HTTPException(status_code=403, detail="Patient not assigned to user")
+
+    register_profile_routes(app, database_path, current_user, check_patient_access)
 
     @app.post("/api/records/{patient_id}/visits", status_code=201)
     def create_visit(
@@ -581,13 +574,16 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         if user["role"] != "manager":
             raise HTTPException(status_code=403, detail="Manager role required")
         with closing(connect(request.app.state.database_path)) as connection:
+            connection.execute("BEGIN")
             patients = [
                 dict(row)
                 for row in connection.execute(
-                    "SELECT id, first_name, last_name, birth_date, assigned_volunteer_id "
-                    "FROM patients ORDER BY id"
+                    "SELECT * FROM patients ORDER BY id"
                 )
             ]
+            contacts = [dict(row) | {"is_emergency_contact": bool(row["is_emergency_contact"])}
+                        for row in connection.execute("SELECT * FROM patient_contacts ORDER BY id")]
+            medications = [dict(row) for row in connection.execute("SELECT * FROM patient_medications ORDER BY id")]
             visits = [
                 dict(row)
                 for row in connection.execute(
@@ -598,12 +594,14 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         export_id = secrets.token_urlsafe(18)
         request.app.state.exports[export_id] = {
             "session_token": token,
-            "payload": {"patients": patients, "visits": visits},
+            "payload": {"patients": patients, "visits": visits, "contacts": contacts, "medications": medications},
         }
         return {
             "id": export_id,
             "patient_count": len(patients),
             "visit_count": len(visits),
+            "contact_count": len(contacts),
+            "medication_count": len(medications),
             "view_url": f"/api/exports/{export_id}",
         }
 

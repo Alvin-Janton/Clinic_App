@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from backend.db import DEFAULT_DB_PATH, VOLUNTEER_LOG_SCHEMA, connect
+from backend.patient_schema import apply_profile_schema, profile_schema_pending
 
 
 def migrate_database(path: Path = DEFAULT_DB_PATH) -> Path | None:
@@ -20,10 +21,11 @@ def migrate_database(path: Path = DEFAULT_DB_PATH) -> Path | None:
         has_logs = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='volunteer_account_logs'"
         ).fetchone() is not None
-        if "is_active" in columns and has_logs:
+        profile_pending = profile_schema_pending(connection)
+        if "is_active" in columns and has_logs and not profile_pending:
             return None
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        label = "is-active" if "is_active" not in columns else "volunteer-logs"
+        label = "is-active" if "is_active" not in columns else "volunteer-logs" if not has_logs else "patient-profile"
         backup = path.with_name(f"{path.stem}.before-{label}-{stamp}-{uuid4().hex[:8]}.sqlite3")
         # SQLite's backup API includes committed data even when WAL journaling is used.
         with closing(sqlite3.connect(backup)) as destination:
@@ -38,6 +40,7 @@ def migrate_database(path: Path = DEFAULT_DB_PATH) -> Path | None:
                 )
             for statement in VOLUNTEER_LOG_SCHEMA:
                 connection.execute(statement)
+            apply_profile_schema(connection)
         return backup
 
 

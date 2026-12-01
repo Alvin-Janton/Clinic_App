@@ -1,0 +1,1363 @@
+diff --git a/README.md b/README.md
+index 16b8dfd..a51afeb 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,7 @@
+ # Clinic management demo
+ 
++**Backend overhaul review stage:** new patient contact fields, related persons, medication reporting, overview, and global visit APIs are ready for API review. See [the backend contract and migration notes](backend/README.md). The frontend and saved demo fixture are unchanged; the existing registration form will return validation errors until it is extended with the new required phone/address fields. Run `uv sync --dev`, migrate, and restart the backend before reviewing `/docs`.
++
+ This local showcase application uses synthetic data to demonstrate patient creation and editing, volunteer assignments, visit creation and status updates, volunteer account management, manager-only JSON exports, and access logging. The React frontend connects to a FastAPI backend with SQLite storage. Volunteers can manage only their assigned patients; managers control assignments, accounts, exports, and log review.
+ 
+ The **English / Español** toggle on the login page and workspace header switches interface labels, notices, common errors, and displayed dates without clearing forms or changing permissions. The browser remembers the preference using `localStorage` (`clinic-language`); open tabs on the same site also follow changes. Names, usernames, passwords, entered visit reasons, and exported JSON stay as written. Spanish interface copy lives in `frontend/src/translations.es.json`; browser-provided date pickers and native validation popups may follow the browser or operating system language.
+@@ -121,7 +123,7 @@ Managers can filter the patient list using **Patient assignment**: **All patient
+ 
+ The API equivalents are `GET /api/records?assigned_volunteer_id=2` and `GET /api/records?unassigned=true`; both accept the existing `page` and `page_size` parameters. Sending both assignment filters together returns `400`. Volunteers have no assignment-filter control and requests to use either filter return `403`; their normal record list remains restricted to their own assigned patients. No schema migration is required for this filter.
+ 
+-Creation requires `first_name`, `last_name`, and `birth_date` (a calendar date such as `1990-02-10`). Names are trimmed and must contain 1-100 characters; birth dates must be valid and cannot be in the future. Unknown fields are rejected. Creation returns `201` with the saved patient object; updates return `200` with the saved patient object, using the same fields as the `patient` object in the detail response. New patients start with no visits.
++Creation requires `first_name`, `last_name`, `birth_date`, `phone_number`, `address_line_1`, `city`, `state`, and `postal_code`. `email` and `address_line_2` are optional. See the [backend profile contract](backend/README.md) for validation and legacy-record behavior. Unknown fields are rejected. Creation returns `201` with the saved patient object; updates return `200`. New patients start with no visits and medication state `not_collected`.
+ 
+ A manager can create a patient with an optional `assigned_volunteer_id`, change an existing assignment, or explicitly send `null` to remove one. A new non-null assignment must refer to an active user whose role is `volunteer`; managers, nonexistent accounts, and inactive volunteers are rejected with `422`. For example:
+ 
+@@ -130,6 +132,11 @@ A manager can create a patient with an optional `assigned_volunteer_id`, change
+   "first_name": "Sample",
+   "last_name": "Patient",
+   "birth_date": "1990-02-10",
++  "phone_number": "(305) 555-0101",
++  "address_line_1": "100 Example Street",
++  "city": "Miami",
++  "state": "FL",
++  "postal_code": "33101",
+   "assigned_volunteer_id": 2
+ }
+ ```
+diff --git a/backend/app.py b/backend/app.py
+index 678fdf3..90653c7 100644
+--- a/backend/app.py
++++ b/backend/app.py
+@@ -2,16 +2,18 @@ import secrets
+ import time
+ from contextlib import closing
+ from pathlib import Path
+-from datetime import date, datetime, timezone
++from datetime import datetime, timezone
+ from typing import Annotated, Literal
+ 
+ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+ from fastapi.responses import JSONResponse
+ from fastapi.exceptions import RequestValidationError
+-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator, model_validator
++from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
+ from starlette.concurrency import run_in_threadpool
+ 
+ from backend.db import DEFAULT_DB_PATH, connect, hash_password, verify_password
++from backend.patient_models import PatientName, PatientCreate, PatientUpdate
++from backend.profile_api import register_profile_routes
+ 
+ 
+ COOKIE_NAME = "clinic_session"
+@@ -23,10 +25,6 @@ class LoginInput(BaseModel):
+     password: str
+ 
+ 
+-PatientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+-VolunteerId = Annotated[int, Field(strict=True, gt=0)]
+-
+-
+ class VolunteerCreate(BaseModel):
+     model_config = ConfigDict(extra="forbid")
+ 
+@@ -48,39 +46,6 @@ class VolunteerCreate(BaseModel):
+         return value
+ 
+ 
+-class PatientInput(BaseModel):
+-    model_config = ConfigDict(extra="forbid")
+-
+-    @field_validator("first_name", "last_name", "birth_date", check_fields=False)
+-    @classmethod
+-    def required_patient_values(cls, value):
+-        if value is None:
+-            raise ValueError("Patient names and birth date cannot be null")
+-        if isinstance(value, date) and value > datetime.now(timezone.utc).date():
+-            raise ValueError("Birth date cannot be in the future")
+-        return value
+-
+-
+-class PatientCreate(PatientInput):
+-    first_name: PatientName
+-    last_name: PatientName
+-    birth_date: date
+-    assigned_volunteer_id: VolunteerId | None = None
+-
+-
+-class PatientUpdate(PatientInput):
+-    first_name: PatientName | None = None
+-    last_name: PatientName | None = None
+-    birth_date: date | None = None
+-    assigned_volunteer_id: VolunteerId | None = None
+-
+-    @model_validator(mode="after")
+-    def require_changes(self):
+-        if not self.model_fields_set:
+-            raise ValueError("Supply at least one patient field to update")
+-        return self
+-
+-
+ VisitStatus = Literal["scheduled", "arrived", "missed", "cancelled"]
+ 
+ 
+@@ -137,21 +102,48 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+         is_login = path == "/api/login" and request.method == "POST"
+         is_logout = path == "/api/logout" and request.method == "POST"
+         is_records = path == "/api/records" and request.method in ("GET", "POST")
+-        is_patient = path.startswith("/api/records/") and request.method in ("GET", "PATCH")
+         parts = path.split("/")
++        is_profile = (len(parts) >= 5 and parts[:3] == ["", "api", "records"]
++                      and parts[4] in ("contacts", "medications")
++                      and request.method in ("GET", "POST", "PATCH", "PUT", "DELETE"))
++        is_overview = path == "/api/overview" and request.method == "GET"
++        is_visit_list = path == "/api/visits" and request.method == "GET"
++        is_patient = (len(parts) == 4 and parts[:3] == ["", "api", "records"]
++                      and request.method in ("GET", "PATCH"))
+         is_account_create = path == "/api/volunteers" and request.method == "POST"
+         is_account_deactivate = (len(parts) == 5 and parts[:3] == ["", "api", "volunteers"]
+                                  and parts[4] == "deactivate" and request.method == "POST")
+         is_account = is_account_create or is_account_deactivate
+         is_visit = (len(parts) >= 5 and parts[:3] == ["", "api", "records"]
+                     and parts[4] == "visits" and request.method in ("POST", "PATCH"))
+-        if not (is_export or is_login or is_logout or is_records or is_patient or is_visit or is_account):
++        if not (is_export or is_login or is_logout or is_records or is_patient or is_visit or is_account
++                or is_profile or is_overview or is_visit_list):
+             return await call_next(request)
++        event_type = "patient"
++        if is_login or is_logout:
++            event_type, action = "authentication", "login" if is_login else "logout"
++        elif is_profile and parts[4] == "contacts":
++            event_type = "contact"
++            action = {"GET": "list_contacts", "POST": "create_contact", "PATCH": "update_contact",
++                      "DELETE": "delete_contact"}.get(request.method, "other")
++        elif is_profile:
++            event_type = "medication"
++            action = {"GET": "view_medications", "PUT": "save_medications"}.get(request.method, "other")
++        elif is_overview:
++            event_type, action = "overview", "view_overview"
++        elif is_visit_list:
++            event_type, action = "visit", "list_visits"
++        elif is_visit:
++            action = "create_visit" if request.method == "POST" else "update_visit_status"
++        else:
++            action = ("create" if request.method == "POST" else "update" if request.method == "PATCH"
++                      else "list" if is_records else "view")
+         occurred_at = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+         status_code = 500
+         try:
+             response = await call_next(request)
+             status_code = response.status_code
++            response.headers.setdefault("Cache-Control", "no-store")
+             return response
+         finally:
+             # Capture denied requests too; authentication can fail before a route runs.
+@@ -174,7 +166,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+                         )
+                         return
+                     if not is_export:
+-                        raw_id = parts[3] if is_visit else path.rsplit("/", 1)[-1] if is_patient else ""
++                        raw_id = parts[3] if is_visit or is_profile or is_patient else ""
+                         patient_id = getattr(request.state, "patient_id", None)
+                         if patient_id is None:
+                             patient_id = int(raw_id) if raw_id.isascii() and raw_id.isdecimal() and len(raw_id) < 19 else None
+@@ -182,13 +174,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+                             "INSERT INTO activity_logs (occurred_at, user_id, event_type, action, "
+                             "status_code, attempted_username, patient_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                             (occurred_at, getattr(request.state, "user_id", None),
+-                             "authentication" if is_login or is_logout else "patient",
+-                             "login" if is_login else "logout" if is_logout
+-                             else "create_visit" if is_visit and request.method == "POST"
+-                             else "update_visit_status" if is_visit
+-                             else "create" if request.method == "POST"
+-                             else "update" if request.method == "PATCH"
+-                             else "list" if is_records else "view",
++                             event_type, action,
+                              status_code, getattr(request.state, "attempted_username", None), patient_id),
+                         )
+                         return
+@@ -243,8 +229,10 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+         anonymous: bool = False,
+         outcome: Literal["success", "failure"] | None = None,
+         action: Literal["create", "update", "view", "other", "login", "logout", "list",
+-                        "create_visit", "update_visit_status", "create_volunteer", "deactivate_volunteer"] | None = None,
+-        event_type: Literal["export", "authentication", "patient", "volunteer_account"] | None = None,
++                        "create_visit", "update_visit_status", "create_volunteer", "deactivate_volunteer",
++                        "list_contacts", "create_contact", "update_contact", "delete_contact",
++                        "view_medications", "save_medications", "view_overview", "list_visits"] | None = None,
++        event_type: Literal["export", "authentication", "patient", "volunteer_account", "contact", "medication", "overview", "visit"] | None = None,
+         target_user_id: int | None = Query(None, ge=1),
+         order: Literal["newest", "oldest"] = "newest",
+         page: int = Query(1, ge=1),
+@@ -424,12 +412,15 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+         if user["role"] != "manager" and "assigned_volunteer_id" in payload.model_fields_set:
+             raise HTTPException(status_code=403, detail="Only managers can set volunteer assignments")
+         volunteer_id = payload.assigned_volunteer_id if user["role"] == "manager" else user["id"]
++        values = payload.model_dump(mode="json")
++        values["assigned_volunteer_id"] = volunteer_id
+         with closing(connect(database_path)) as connection, connection:
++            connection.execute("BEGIN IMMEDIATE")
+             check_assignment(connection, volunteer_id)
++            columns = ", ".join(values)
++            placeholders = ", ".join("?" for _ in values)
+             cursor = connection.execute(
+-                "INSERT INTO patients (first_name, last_name, birth_date, assigned_volunteer_id) "
+-                "VALUES (?, ?, ?, ?)",
+-                (payload.first_name, payload.last_name, payload.birth_date.isoformat(), volunteer_id),
++                f"INSERT INTO patients ({columns}) VALUES ({placeholders})", tuple(values.values()),
+             )
+             row = connection.execute("SELECT * FROM patients WHERE id = ?", (cursor.lastrowid,)).fetchone()
+         request.state.patient_id = row["id"]
+@@ -509,9 +500,9 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+     ) -> dict:
+         user = identity[1]
+         with closing(connect(request.app.state.database_path)) as connection:
++            connection.execute("BEGIN")
+             row = connection.execute(
+-                "SELECT id, first_name, last_name, birth_date, assigned_volunteer_id "
+-                "FROM patients WHERE id = ?",
++                "SELECT * FROM patients WHERE id = ?",
+                 (patient_id,),
+             ).fetchone()
+             if row is None:
+@@ -534,6 +525,8 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+         if user["role"] != "manager" and patient["assigned_volunteer_id"] != user["id"]:
+             raise HTTPException(status_code=403, detail="Patient not assigned to user")
+ 
++    register_profile_routes(app, database_path, current_user, check_patient_access)
++
+     @app.post("/api/records/{patient_id}/visits", status_code=201)
+     def create_visit(
+         patient_id: int,
+@@ -581,13 +574,16 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+         if user["role"] != "manager":
+             raise HTTPException(status_code=403, detail="Manager role required")
+         with closing(connect(request.app.state.database_path)) as connection:
++            connection.execute("BEGIN")
+             patients = [
+                 dict(row)
+                 for row in connection.execute(
+-                    "SELECT id, first_name, last_name, birth_date, assigned_volunteer_id "
+-                    "FROM patients ORDER BY id"
++                    "SELECT * FROM patients ORDER BY id"
+                 )
+             ]
++            contacts = [dict(row) | {"is_emergency_contact": bool(row["is_emergency_contact"])}
++                        for row in connection.execute("SELECT * FROM patient_contacts ORDER BY id")]
++            medications = [dict(row) for row in connection.execute("SELECT * FROM patient_medications ORDER BY id")]
+             visits = [
+                 dict(row)
+                 for row in connection.execute(
+@@ -598,12 +594,14 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
+         export_id = secrets.token_urlsafe(18)
+         request.app.state.exports[export_id] = {
+             "session_token": token,
+-            "payload": {"patients": patients, "visits": visits},
++            "payload": {"patients": patients, "visits": visits, "contacts": contacts, "medications": medications},
+         }
+         return {
+             "id": export_id,
+             "patient_count": len(patients),
+             "visit_count": len(visits),
++            "contact_count": len(contacts),
++            "medication_count": len(medications),
+             "view_url": f"/api/exports/{export_id}",
+         }
+ 
+diff --git a/backend/migrate.py b/backend/migrate.py
+index 3df7920..b473775 100644
+--- a/backend/migrate.py
++++ b/backend/migrate.py
+@@ -8,6 +8,7 @@ from pathlib import Path
+ from uuid import uuid4
+ 
+ from backend.db import DEFAULT_DB_PATH, VOLUNTEER_LOG_SCHEMA, connect
++from backend.patient_schema import apply_profile_schema, profile_schema_pending
+ 
+ 
+ def migrate_database(path: Path = DEFAULT_DB_PATH) -> Path | None:
+@@ -20,10 +21,11 @@ def migrate_database(path: Path = DEFAULT_DB_PATH) -> Path | None:
+         has_logs = connection.execute(
+             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='volunteer_account_logs'"
+         ).fetchone() is not None
+-        if "is_active" in columns and has_logs:
++        profile_pending = profile_schema_pending(connection)
++        if "is_active" in columns and has_logs and not profile_pending:
+             return None
+         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+-        label = "is-active" if "is_active" not in columns else "volunteer-logs"
++        label = "is-active" if "is_active" not in columns else "volunteer-logs" if not has_logs else "patient-profile"
+         backup = path.with_name(f"{path.stem}.before-{label}-{stamp}-{uuid4().hex[:8]}.sqlite3")
+         # SQLite's backup API includes committed data even when WAL journaling is used.
+         with closing(sqlite3.connect(backup)) as destination:
+@@ -38,6 +40,7 @@ def migrate_database(path: Path = DEFAULT_DB_PATH) -> Path | None:
+                 )
+             for statement in VOLUNTEER_LOG_SCHEMA:
+                 connection.execute(statement)
++            apply_profile_schema(connection)
+         return backup
+ 
+ 
+diff --git a/backend/seed.py b/backend/seed.py
+index f329dde..251cdd2 100644
+--- a/backend/seed.py
++++ b/backend/seed.py
+@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
+ from pathlib import Path
+ 
+ from backend.db import DEFAULT_DB_PATH, ROOT, VOLUNTEER_LOG_SCHEMA, connect, hash_password
++from backend.patient_schema import apply_profile_schema
+ 
+ 
+ FIXTURE_PATH = ROOT / "data" / "seed.json"
+@@ -163,6 +164,7 @@ def load_database(fixture_path: Path = FIXTURE_PATH, db_path: Path = DEFAULT_DB_
+     try:
+         connection.executescript(SCHEMA)
+         with connection:
++            apply_profile_schema(connection)
+             connection.executemany(
+                 "INSERT INTO users (id, username, password_hash, first_name, last_name, role) "
+                 "VALUES (?, ?, ?, ?, ?, ?)",
+diff --git a/pyproject.toml b/pyproject.toml
+index 91c8789..3d25427 100644
+--- a/pyproject.toml
++++ b/pyproject.toml
+@@ -6,6 +6,7 @@ requires-python = ">=3.11"
+ dependencies = [
+     "fastapi>=0.115,<1",
+     "uvicorn>=0.30,<1",
++    "tzdata>=2024.1",
+ ]
+ 
+ [dependency-groups]
+diff --git a/tests/test_backend.py b/tests/test_backend.py
+index ac339db..32a9952 100644
+--- a/tests/test_backend.py
++++ b/tests/test_backend.py
+@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
+ 
+ from backend.app import create_app
+ from backend.seed import FIXTURE_PATH, load_database
++from patient_helpers import CONTACT_FIELDS, patient_summary
+ 
+ 
+ @pytest.fixture
+@@ -35,7 +36,7 @@ def test_manager_patient_assignment_filters_and_pagination(clients):
+             assert response.status_code == 200
+             assert response.json()["total"] == len(expected)
+             found.extend(response.json()["items"])
+-        assert found == expected
++        assert found == [patient_summary(patient) for patient in expected]
+     assert manager.get("/api/records?assigned_volunteer_id=99999").json()["total"] == 0
+     assert manager.get("/api/records?assigned_volunteer_id=0").status_code == 422
+     assert manager.get("/api/records?assigned_volunteer_id=2&unassigned=true").status_code == 400
+@@ -78,7 +79,7 @@ def test_patient_name_search_combines_with_assignment_and_pagination(clients):
+                 assert response.status_code == 200
+                 assert response.json()["total"] == len(expected)
+                 found.extend(response.json()["items"])
+-            assert found == expected
++            assert found == [patient_summary(patient) for patient in expected]
+     assert manager.get("/api/records", params={"search": "x" * 101}).status_code == 422
+ 
+ 
+@@ -87,10 +88,11 @@ def test_name_search_treats_punctuation_and_sql_as_literal_text(clients):
+     login(manager, "andy")
+     patient = manager.post("/api/records", json={
+         "first_name": "Anne-Marie", "last_name": "O'Neil_%", "birth_date": "1990-01-01",
++        **CONTACT_FIELDS,
+     }).json()
+     for search in ("anne o'neil", "%", "_"):
+         response = manager.get("/api/records", params={"search": search}).json()
+-        assert response["items"] == [patient]
++        assert response["items"] == [patient_summary(patient)]
+         assert response["total"] == 1
+     assert manager.get("/api/records", params={"search": "' OR 1=1 --"}).json()["total"] == 0
+     assert manager.get("/api/records").json()["total"] == 201
+@@ -104,6 +106,7 @@ def test_volunteer_name_search_cannot_reveal_other_patients_or_counts(clients):
+     for assignment in (None, 2, 3):
+         manager.post("/api/records", json={
+             "first_name": "Private", "last_name": "SearchExample", "birth_date": "1990-01-01",
++            **CONTACT_FIELDS,
+             "assigned_volunteer_id": assignment,
+         })
+     assert manager.get("/api/records", params={"search": "PRIVATE search"}).json()["total"] == 3
+diff --git a/tests/test_patient_writes.py b/tests/test_patient_writes.py
+index 734163d..a0de358 100644
+--- a/tests/test_patient_writes.py
++++ b/tests/test_patient_writes.py
+@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
+ 
+ from backend.app import create_app
+ from backend.seed import load_database
++from patient_helpers import CONTACT_FIELDS, patient_summary
+ 
+ 
+ @pytest.fixture
+@@ -19,7 +20,7 @@ def clinic(tmp_path):
+ 
+ 
+ def patient(**overrides):
+-    return {"first_name": " New ", "last_name": "Patient", "birth_date": "1990-02-10", **overrides}
++    return {"first_name": " New ", "last_name": "Patient", "birth_date": "1990-02-10", **CONTACT_FIELDS, **overrides}
+ 
+ 
+ def test_patient_writes_require_login(clinic):
+@@ -34,8 +35,9 @@ def test_manager_creates_edits_and_persists_patient(clinic):
+     created = manager.post("/api/records", json=patient(assigned_volunteer_id=2))
+     assert created.status_code == 201
+     record = created.json()
+-    assert record == {"id": 201, "first_name": "New", "last_name": "Patient",
++    assert patient_summary(record) == {"id": 201, "first_name": "New", "last_name": "Patient",
+                       "birth_date": "1990-02-10", "assigned_volunteer_id": 2}
++    assert record["phone_number"] == "+13055550101"
+     assert manager.get("/api/records/201").json() == {"patient": record, "visits": []}
+     assert manager.get("/api/records").json()["total"] == 201
+     updated = manager.patch("/api/records/201", json={"last_name": " Updated ", "birth_date": "1988-02-29"})
+@@ -78,7 +80,7 @@ def test_volunteer_cannot_set_assignment_even_to_self_or_null(clinic, assignment
+         "first_name": "Must not change", "assigned_volunteer_id": assignment,
+     })
+     assert response.status_code == 403
+-    assert manager.get(f"/api/records/{own['id']}").json()["patient"] == own
++    assert patient_summary(manager.get(f"/api/records/{own['id']}").json()["patient"]) == own
+     assert manager.get("/api/records").json()["total"] == 200
+ 
+ 
+diff --git a/tests/test_visit_writes.py b/tests/test_visit_writes.py
+index 8e9fc29..79a848a 100644
+--- a/tests/test_visit_writes.py
++++ b/tests/test_visit_writes.py
+@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
+ 
+ from backend.app import create_app
+ from backend.seed import load_database
++from patient_helpers import CONTACT_FIELDS
+ 
+ 
+ @pytest.fixture
+@@ -17,6 +18,7 @@ def clinic(tmp_path):
+         for name, assignment in (("own", 2), ("other", 3), ("unassigned", None)):
+             patients[name] = manager.post("/api/records", json={
+                 "first_name": "Visit", "last_name": name, "birth_date": "1990-02-10",
++                **CONTACT_FIELDS,
+                 "assigned_volunteer_id": assignment,
+             }).json()["id"]
+         yield path, app, manager, volunteer, other, anonymous, patients
+diff --git a/tests/test_volunteer_accounts.py b/tests/test_volunteer_accounts.py
+index ba83344..e8287a1 100644
+--- a/tests/test_volunteer_accounts.py
++++ b/tests/test_volunteer_accounts.py
+@@ -7,6 +7,7 @@ from backend.app import COOKIE_NAME, create_app
+ from backend.db import connect, verify_password
+ from backend.migrate import migrate_database
+ from backend import seed
++from patient_helpers import CONTACT_FIELDS
+ 
+ 
+ @pytest.fixture
+@@ -42,6 +43,7 @@ def test_manager_creates_volunteer_with_private_hashed_password(clinic):
+     assert anonymous.get("/api/me").json() == user
+     assigned = manager.post("/api/records", json={
+         "first_name": "Assigned", "last_name": "Patient", "birth_date": "1990-01-01", "assigned_volunteer_id": user["id"],
++        **CONTACT_FIELDS,
+     }).json()
+     assert anonymous.get(f"/api/records/{assigned['id']}").status_code == 200
+     assert "password_hash" not in manager.get("/api/volunteers?include_inactive=true").text
+@@ -117,6 +119,7 @@ def test_deactivation_revokes_all_sessions_and_preserves_history(clinic):
+         assert inactive["is_active"] is False
+         assert manager.post("/api/records", json={
+             "first_name": "Denied", "last_name": "Assignment", "birth_date": "1990-01-01", "assigned_volunteer_id": 2,
++            **CONTACT_FIELDS,
+         }).status_code == 422
+         other_patient = next(row for row in manager.get("/api/records").json()["items"] if row["assigned_volunteer_id"] != 2)
+         assert manager.patch(f"/api/records/{other_patient['id']}", json={"assigned_volunteer_id": 2}).status_code == 422
+diff --git a/uv.lock b/uv.lock
+index 92deb07..825b4fc 100644
+--- a/uv.lock
++++ b/uv.lock
+@@ -57,6 +57,7 @@ version = "0.1.0"
+ source = { virtual = "." }
+ dependencies = [
+     { name = "fastapi" },
++    { name = "tzdata" },
+     { name = "uvicorn" },
+ ]
+ 
+@@ -69,6 +70,7 @@ dev = [
+ [package.metadata]
+ requires-dist = [
+     { name = "fastapi", specifier = ">=0.115,<1" },
++    { name = "tzdata", specifier = ">=2024.1" },
+     { name = "uvicorn", specifier = ">=0.30,<1" },
+ ]
+ 
+@@ -365,6 +367,15 @@ wheels = [
+     { url = "https://files.pythonhosted.org/packages/67/81/4add07e5172b7ac40d8ed5ff580409a7801a4fe26d529bdd915401dabfbe/typing_inspection-0.4.4-py3-none-any.whl", hash = "sha256:65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147", size = 14750, upload-time = "2026-08-12T12:37:24.648Z" },
+ ]
+ 
++[[package]]
++name = "tzdata"
++version = "2026.6"
++source = { registry = "https://pypi.org/simple" }
++sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e927215a224a880e1e84e826b64ba80a499e51c074d8/tzdata-2026.6.tar.gz", hash = "sha256:85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d", size = 201017, upload-time = "2026-10-28T09:57:09.137Z" }
++wheels = [
++    { url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", hash = "sha256:0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec", size = 348210, upload-time = "2026-10-28T09:57:07.276Z" },
++]
++
+ [[package]]
+ name = "uvicorn"
+ version = "0.54.0"
+diff --git a/backend/README.md b/backend/README.md
+new file mode 100644
+--- /dev/null
++++ b/backend/README.md
+@@ -0,0 +1,123 @@
++# Patient-profile backend: review stage
++
++This stage implements schema and APIs only. The existing UI, preview mock, saved 200-patient fixture, and demo population have not been replaced. The 24-patient showcase fixture and new forms are subsequent stages.
++
++## Upgrade and review
++
++From the project root:
++
++```powershell
++uv sync --dev
++uv run python -m backend.migrate
++uv run uvicorn backend.app:app --host 127.0.0.1 --port 8000
++```
++
++Restart an already-running backend after updating it. Use `/docs` for the new APIs. The timezone-data dependency supports Eastern-time calendar boundaries on Windows.
++
++Migration creates a consistent, Git-ignored backup before adding columns/tables/indexes and preserves existing accounts, password hashes, active flags, assignments, patients, visits, and logs. It is transactional and safe to rerun. Missing required database tables cause failure rather than reseeding. A current schema needs no changes or extra backup. Fresh loading uses the same profile schema helper.
++
++Existing patients receive nullable contact columns and `not_collected` medication status. No addresses, report dates, or medication reports are invented. New registration requires contact information; unrelated partial updates can leave legacy gaps unchanged. Future full-patient forms will require their completion. Migration is independent of any future explicit showcase reset.
++
++**Frontend limitation:** the old registration form does not supply required phone/address fields and therefore gets `422` until its planned update. Existing record reads, partial demographic edits, visits, accounts, and exports continue to work. New activity labels/filters and profile workflows are available through the API, not yet through the old UI/mock.
++
++## Patient input and responses
++
++New patient input:
++
++```json
++{
++  "first_name": "Sample",
++  "last_name": "Patient",
++  "birth_date": "1990-02-10",
++  "assigned_volunteer_id": 2,
++  "phone_number": "(305) 555-0101",
++  "email": "sample@example.com",
++  "address_line_1": "100 Example Street",
++  "address_line_2": null,
++  "city": "Miami",
++  "state": "FL",
++  "postal_code": "33101"
++}
++```
++
++Names, birth date, phone, address line 1, city, state, and ZIP are required. `email` and `address_line_2` are optional. Managers may omit/clear assignment; volunteers must omit `assigned_volunteer_id` and receive the assignment automatically. New assignments require an active volunteer.
++
++- US phones accept formatting and an optional leading country code 1, storing `+1` followed by ten national digits. Extensions and international numbers are unsupported; normalization does not verify ownership.
++- Names/city: trimmed 1–100 characters. Address lines: up to 150 characters. State: US state/DC code normalized uppercase. ZIP: five digits or ZIP+4, retained as text with leading zeros.
++- Email: up to 254 characters, basic syntax validation, no deliverability/DNS check or email sending. Optional whitespace-only fields become `null`.
++- Shared household names, phones, emails, and addresses are allowed. Required fields reject explicit null/blank values. Unknown fields and submitted actor/medication metadata are rejected.
++
++`POST /api/records`, `PATCH /api/records/{id}`, patient detail, and exports include the added fields and medication collection metadata. The paginated patient list retains its compact original fields. Medication metadata cannot be edited through the patient PATCH route; use its collection endpoint.
++
++## Related persons
++
++| Method | Route | Response |
++| --- | --- | --- |
++| GET | `/api/records/{patient_id}/contacts` | `{items: [...]}` |
++| POST | `/api/records/{patient_id}/contacts` | `201`, saved contact |
++| PATCH | `/api/records/{patient_id}/contacts/{contact_id}` | `200`, saved contact |
++| DELETE | `/api/records/{patient_id}/contacts/{contact_id}` | `204`, no response body |
++
++Required creation fields: `first_name`, `last_name`, `relationship`, `phone_number`. Optional: `email`, boolean `is_emergency_contact` (default false). Relationship is trimmed free text up to 50 characters. Multiple emergency contacts are permitted. A related person is not a login account and receives no implicit data-access rights.
++
++Rows in `patient_contacts` have patient ID, creation/update UTC times, and server-assigned creator/updater user IDs. Updates preserve original creator/time. PATCH accepts only supplied fields, allows email clearing, and rejects empty updates or null mandatory values. Both parent and child IDs must match for editing/removal.
++
++## Patient-reported current medications
++
++`GET /api/records/{patient_id}/medications` returns `collection_status`, `reported_on`, `updated_at`, `updated_by_user_id`, and `items`. Item rows include server-assigned ID, patient ID, recording actor/time, medication name, and optional reported dose/frequency.
++
++`PUT` on the same route atomically replaces the entire current collection:
++
++```json
++{
++  "collection_status": "medications_reported",
++  "reported_on": "2026-10-07",
++  "items": [
++    {"medication_name": "Synthetic example", "reported_dose": null, "reported_frequency": null}
++  ]
++}
++```
++
++| State | Items | Report date |
++| --- | --- | --- |
++| `not_collected` | Empty | Must be absent/null |
++| `none_reported` | Empty | Required, not in the future |
++| `medications_reported` | At least one | Required, not in the future |
++
++Names are required, trimmed 1–150 characters. Dose/frequency are optional text up to 100 characters. A collection is capped at 100 entries. Report dates use the clinic's current Eastern date for the future-date check. Invalid collections make no partial writes. Removing the final entry never silently switches to `none_reported`; explicitly submit a consistent state.
++
++Saving creates current rows with server-generated IDs and recording metadata, and updates `medication_collection_status`, `medications_reported_on`, `medications_updated_at`, and `medications_updated_by_user_id` on the patient. Actor references cannot be supplied by clients. IDs do not represent longitudinal medication history. Concurrent saves are last-successful-save-wins. These are unverified patient reports, with no prescribing, dispensing, inventory, history, interactions, dosing advice, or clinical validation.
++
++## Scoped visits and overview
++
++- `GET /api/visits`: optional `start_date`, `end_date`, and `status`; `page` starts at 1, `page_size` defaults to 20 (maximum 100). Response: `total`, `page`, `items`. Status accepts `scheduled`, `arrived`, `missed`, `cancelled`.
++- `GET /api/overview?date=2026-10-07`: response has `date`, `timezone`, `patient_count`, `visit_count`, four `status_counts`, and up to five chronological visit summaries for that date. Omitting date uses the current Eastern date.
++
++Visit summaries contain the visit fields plus `patient_first_name`, `patient_last_name`, and `assigned_volunteer_id`, without phone/address. Sort is chronological instant, then ID. Date filters include whole Eastern calendar days; end date is inclusive. They correctly handle 23/25-hour daylight-saving days. An inverted range or unsupported terminal date returns `422`. An empty date honestly returns zero visits. The historical October fixture week is not treated as today's activity.
++
++Managers see all patients/visits; volunteers see only currently assigned patients. Counts, filters, and pagination operate on the authorized subset. The new endpoints do not expose manager assignment-filter overrides.
++
++## Security, logs, exports
++
++All new routes require the existing session/active-account checks. Managers can manage all profiles; volunteers only their currently assigned profiles/collections. Reads use a consistent transaction; each write checks patient ownership inside its write transaction. Reassignment affects subsequent requests. New parent/child route IDs are positive signed-64-bit integers. Errors are `401` unauthenticated/expired, `403` unauthorized, `404` missing/mismatched record, and `422` invalid input. Sanitized validation errors omit submitted input values. Protected profile/summary responses use `Cache-Control: no-store`.
++
++New `/api/access-logs` types/actions:
++
++| Type | Actions |
++| --- | --- |
++| `contact` | `list_contacts`, `create_contact`, `update_contact`, `delete_contact` |
++| `medication` | `view_medications`, `save_medications` |
++| `overview` | `view_overview` |
++| `visit` | `list_visits` |
++
++They support the existing actor/outcome/action/type/order filters, capture denied/invalid attempts, and retain only metadata: actor, patient ID when applicable, action, status code, and UTC time. Contact values, medication contents, request bodies, and tokens are excluded. Existing legacy export-only logging is unchanged. The existing post-request log persistence is not atomic with the data write and is not a tamper-proof or complete clinical audit trail.
++
++Exports now read `patients`, `visits`, `contacts`, and `medications` within one database read transaction. Creation metadata adds `contact_count`/`medication_count` to existing counts. Credentials/hashes/logs are excluded. Export creation remains manager-only, retrieval is bound to the creating manager session, old snapshots do not change after later edits, and logout/expiry/restart invalidation remains in place.
++
++## Verification
++
++```powershell
++uv run python -m pytest -q
++```
++
++Tests use temporary databases and cover legacy preservation/backup/idempotence/rollback, required and optional validation, contact parent substitution, ownership/reassignment/deactivation, medication states/atomicity/persistence, scoped counts and pagination across both daylight-saving transitions, export snapshots, and sanitized attempt logs. No synthetic-patient reset is performed by the tests or migration.
+diff --git a/backend/patient_models.py b/backend/patient_models.py
+new file mode 100644
+--- /dev/null
++++ b/backend/patient_models.py
+@@ -0,0 +1,151 @@
++"""Input validation for synthetic patient profiles; no clinical verification."""
++
++import re
++from datetime import date, datetime
++from typing import Annotated, Literal
++from zoneinfo import ZoneInfo
++
++from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
++
++CLINIC_ZONE = ZoneInfo("America/New_York")
++PatientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
++VolunteerId = Annotated[int, Field(strict=True, gt=0)]
++AddressLine = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
++STATE_CODES = set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
++
++
++class ProfileInput(BaseModel):
++    model_config = ConfigDict(extra="forbid")
++
++    @field_validator("email", "address_line_2", "reported_dose", "reported_frequency", mode="before", check_fields=False)
++    @classmethod
++    def optional_blank(cls, value):
++        return None if isinstance(value, str) and not value.strip() else value
++
++    @field_validator("phone_number", check_fields=False)
++    @classmethod
++    def phone(cls, value):
++        if value is None or not re.fullmatch(r"\+?[0-9\s().-]{1,40}", value.strip()):
++            raise ValueError("Enter a US phone number with 10 digits and optional country code 1")
++        digits = re.sub(r"[^0-9]", "", value)
++        if len(digits) == 11 and digits.startswith("1"):
++            digits = digits[1:]
++        if len(digits) != 10:
++            raise ValueError("Enter a US phone number with 10 digits and optional country code 1")
++        return "+1" + digits
++
++    @field_validator("email", check_fields=False)
++    @classmethod
++    def email_syntax(cls, value):
++        if value is not None and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
++            raise ValueError("Enter a valid email address")
++        return value
++
++
++class PatientInput(ProfileInput):
++    @field_validator("first_name", "last_name", "birth_date", "phone_number", "address_line_1", "city", "state", "postal_code", check_fields=False)
++    @classmethod
++    def required_values(cls, value):
++        if value is None:
++            raise ValueError("Required patient fields cannot be null")
++        if isinstance(value, date) and value > datetime.now(CLINIC_ZONE).date():
++            raise ValueError("Birth date cannot be in the future")
++        return value
++
++    @field_validator("state", check_fields=False)
++    @classmethod
++    def state_code(cls, value):
++        value = value.upper()
++        if value not in STATE_CODES:
++            raise ValueError("Enter a US state or DC code")
++        return value
++
++    @field_validator("postal_code", check_fields=False)
++    @classmethod
++    def zip_code(cls, value):
++        if not re.fullmatch(r"[0-9]{5}(?:-[0-9]{4})?", value):
++            raise ValueError("Enter a five-digit ZIP code or ZIP+4")
++        return value
++
++
++class PatientCreate(PatientInput):
++    first_name: PatientName
++    last_name: PatientName
++    birth_date: date
++    assigned_volunteer_id: VolunteerId | None = None
++    phone_number: Annotated[str, StringConstraints(max_length=40)]
++    email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254)] | None = None
++    address_line_1: AddressLine
++    address_line_2: AddressLine | None = None
++    city: PatientName
++    state: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2)]
++    postal_code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=10)]
++
++
++class PatientUpdate(PatientInput):
++    first_name: PatientName | None = None
++    last_name: PatientName | None = None
++    birth_date: date | None = None
++    assigned_volunteer_id: VolunteerId | None = None
++    phone_number: Annotated[str, StringConstraints(max_length=40)] | None = None
++    email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254)] | None = None
++    address_line_1: AddressLine | None = None
++    address_line_2: AddressLine | None = None
++    city: PatientName | None = None
++    state: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=2)] | None = None
++    postal_code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=10)] | None = None
++
++    @model_validator(mode="after")
++    def require_changes(self):
++        if not self.model_fields_set:
++            raise ValueError("Supply at least one patient field to update")
++        return self
++
++
++class ContactCreate(ProfileInput):
++    first_name: PatientName
++    last_name: PatientName
++    relationship: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
++    phone_number: Annotated[str, StringConstraints(max_length=40)]
++    email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254)] | None = None
++    is_emergency_contact: StrictBool = False
++
++
++class ContactUpdate(ProfileInput):
++    first_name: PatientName | None = None
++    last_name: PatientName | None = None
++    relationship: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)] | None = None
++    phone_number: Annotated[str, StringConstraints(max_length=40)] | None = None
++    email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254)] | None = None
++    is_emergency_contact: StrictBool | None = None
++
++    @model_validator(mode="after")
++    def require_changes(self):
++        if not self.model_fields_set:
++            raise ValueError("Supply at least one contact field to update")
++        if any(getattr(self, field) is None for field in self.model_fields_set - {"email"}):
++            raise ValueError("Required contact fields cannot be null")
++        return self
++
++
++class MedicationItem(ProfileInput):
++    medication_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
++    reported_dose: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
++    reported_frequency: Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)] | None = None
++
++
++class MedicationCollection(ProfileInput):
++    collection_status: Literal["not_collected", "none_reported", "medications_reported"]
++    reported_on: date | None = None
++    items: Annotated[list[MedicationItem], Field(max_length=100)]
++
++    @model_validator(mode="after")
++    def consistent_report(self):
++        if self.collection_status == "not_collected":
++            if self.items or self.reported_on is not None:
++                raise ValueError("Not collected requires no items and no report date")
++        elif self.reported_on is None or self.reported_on > datetime.now(CLINIC_ZONE).date():
++            raise ValueError("Provide a report date that is not in the future")
++        elif bool(self.items) != (self.collection_status == "medications_reported"):
++            raise ValueError("Reported medication state must match the list contents")
++        return self
+diff --git a/backend/patient_schema.py b/backend/patient_schema.py
+new file mode 100644
+--- /dev/null
++++ b/backend/patient_schema.py
+@@ -0,0 +1,63 @@
++"""Shared additive schema for fresh databases and non-destructive upgrades."""
++
++PATIENT_COLUMNS = {
++    "phone_number": "TEXT",
++    "email": "TEXT",
++    "address_line_1": "TEXT",
++    "address_line_2": "TEXT",
++    "city": "TEXT",
++    "state": "TEXT",
++    "postal_code": "TEXT",
++    "medication_collection_status": "TEXT NOT NULL DEFAULT 'not_collected' CHECK (medication_collection_status IN ('not_collected', 'none_reported', 'medications_reported'))",
++    "medications_reported_on": "TEXT",
++    "medications_updated_at": "TEXT",
++    "medications_updated_by_user_id": "INTEGER REFERENCES users(id)",
++}
++
++PROFILE_SCHEMA = (
++    """CREATE TABLE IF NOT EXISTS patient_contacts (
++        id INTEGER PRIMARY KEY,
++        patient_id INTEGER NOT NULL REFERENCES patients(id),
++        first_name TEXT NOT NULL,
++        last_name TEXT NOT NULL,
++        relationship TEXT NOT NULL,
++        phone_number TEXT NOT NULL,
++        email TEXT,
++        is_emergency_contact INTEGER NOT NULL DEFAULT 0 CHECK (is_emergency_contact IN (0, 1)),
++        created_at TEXT NOT NULL,
++        updated_at TEXT NOT NULL,
++        created_by_user_id INTEGER NOT NULL REFERENCES users(id),
++        updated_by_user_id INTEGER NOT NULL REFERENCES users(id)
++    )""",
++    "CREATE INDEX IF NOT EXISTS idx_patient_contacts_patient ON patient_contacts(patient_id)",
++    """CREATE TABLE IF NOT EXISTS patient_medications (
++        id INTEGER PRIMARY KEY,
++        patient_id INTEGER NOT NULL REFERENCES patients(id),
++        medication_name TEXT NOT NULL,
++        reported_dose TEXT,
++        reported_frequency TEXT,
++        recorded_at TEXT NOT NULL,
++        recorded_by_user_id INTEGER NOT NULL REFERENCES users(id)
++    )""",
++    "CREATE INDEX IF NOT EXISTS idx_patient_medications_patient ON patient_medications(patient_id)",
++)
++
++
++def apply_profile_schema(connection):
++    existing = {row["name"] for row in connection.execute("PRAGMA table_info(patients)")}
++    if not existing:
++        raise RuntimeError("Database has no patients table; refusing to migrate it")
++    for name, declaration in PATIENT_COLUMNS.items():
++        if name not in existing:
++            connection.execute(f"ALTER TABLE patients ADD COLUMN {name} {declaration}")
++    for statement in PROFILE_SCHEMA:
++        connection.execute(statement)
++
++
++def profile_schema_pending(connection):
++    columns = {row["name"] for row in connection.execute("PRAGMA table_info(patients)")}
++    tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
++    indexes = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='index'")}
++    return (not PATIENT_COLUMNS.keys() <= columns
++            or not {"patient_contacts", "patient_medications"} <= tables
++            or not {"idx_patient_contacts_patient", "idx_patient_medications_patient"} <= indexes)
+diff --git a/backend/profile_api.py b/backend/profile_api.py
+new file mode 100644
+--- /dev/null
++++ b/backend/profile_api.py
+@@ -0,0 +1,163 @@
++"""Protected profile collections and scoped visit summaries."""
++
++from contextlib import closing
++from datetime import date, datetime, time, timedelta, timezone
++from typing import Annotated, Literal
++
++from fastapi import Depends, HTTPException, Path, Query, Response
++
++from backend.db import connect
++from backend.patient_models import CLINIC_ZONE, ContactCreate, ContactUpdate, MedicationCollection
++
++RecordId = Annotated[int, Path(gt=0, le=2**63 - 1)]
++VisitStatus = Literal["scheduled", "arrived", "missed", "cancelled"]
++
++
++def now():
++    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
++
++
++def contact_dict(row):
++    return dict(row) | {"is_emergency_contact": bool(row["is_emergency_contact"])}
++
++
++def day_boundary(day):
++    return datetime.combine(day, time.min, tzinfo=CLINIC_ZONE).astimezone(timezone.utc).isoformat()
++
++
++def next_day(day):
++    try:
++        return day + timedelta(days=1)
++    except OverflowError:
++        raise HTTPException(422, "Date is outside the supported range") from None
++
++
++def register_profile_routes(app, database_path, current_user, check_patient_access):
++    @app.get("/api/records/{patient_id}/contacts")
++    def contacts(patient_id: RecordId, identity=Depends(current_user)):
++        with closing(connect(database_path)) as db:
++            db.execute("BEGIN")
++            check_patient_access(db, patient_id, identity[1])
++            rows = db.execute("SELECT * FROM patient_contacts WHERE patient_id = ? ORDER BY id", (patient_id,))
++            return {"items": [contact_dict(row) for row in rows]}
++
++    @app.post("/api/records/{patient_id}/contacts", status_code=201)
++    def create_contact(patient_id: RecordId, payload: ContactCreate, identity=Depends(current_user)):
++        values = payload.model_dump(mode="json")
++        stamp = now()
++        values.update(patient_id=patient_id, created_at=stamp, updated_at=stamp,
++                      created_by_user_id=identity[1]["id"], updated_by_user_id=identity[1]["id"])
++        with closing(connect(database_path)) as db, db:
++            db.execute("BEGIN IMMEDIATE")
++            check_patient_access(db, patient_id, identity[1])
++            columns = ", ".join(values)
++            cursor = db.execute(f"INSERT INTO patient_contacts ({columns}) VALUES ({', '.join('?' for _ in values)})",
++                                tuple(values.values()))
++            row = db.execute("SELECT * FROM patient_contacts WHERE id = ?", (cursor.lastrowid,)).fetchone()
++        return contact_dict(row)
++
++    @app.patch("/api/records/{patient_id}/contacts/{contact_id}")
++    def update_contact(patient_id: RecordId, contact_id: RecordId, payload: ContactUpdate, identity=Depends(current_user)):
++        values = payload.model_dump(mode="json", exclude_unset=True)
++        values.update(updated_at=now(), updated_by_user_id=identity[1]["id"])
++        with closing(connect(database_path)) as db, db:
++            db.execute("BEGIN IMMEDIATE")
++            check_patient_access(db, patient_id, identity[1])
++            assignments = ", ".join(f"{column} = ?" for column in values)
++            cursor = db.execute(f"UPDATE patient_contacts SET {assignments} WHERE id = ? AND patient_id = ?",
++                                (*values.values(), contact_id, patient_id))
++            if not cursor.rowcount:
++                raise HTTPException(404, "Contact not found for patient")
++            row = db.execute("SELECT * FROM patient_contacts WHERE id = ?", (contact_id,)).fetchone()
++        return contact_dict(row)
++
++    @app.delete("/api/records/{patient_id}/contacts/{contact_id}", status_code=204)
++    def delete_contact(patient_id: RecordId, contact_id: RecordId, identity=Depends(current_user)):
++        with closing(connect(database_path)) as db, db:
++            db.execute("BEGIN IMMEDIATE")
++            check_patient_access(db, patient_id, identity[1])
++            cursor = db.execute("DELETE FROM patient_contacts WHERE id = ? AND patient_id = ?", (contact_id, patient_id))
++            if not cursor.rowcount:
++                raise HTTPException(404, "Contact not found for patient")
++        return Response(status_code=204)
++
++    def read_medications(db, patient_id):
++        row = db.execute("SELECT medication_collection_status, medications_reported_on, medications_updated_at, "
++                         "medications_updated_by_user_id FROM patients WHERE id = ?", (patient_id,)).fetchone()
++        items = [dict(item) for item in db.execute("SELECT * FROM patient_medications WHERE patient_id = ? ORDER BY id", (patient_id,))]
++        return {"collection_status": row["medication_collection_status"], "reported_on": row["medications_reported_on"],
++                "updated_at": row["medications_updated_at"], "updated_by_user_id": row["medications_updated_by_user_id"], "items": items}
++
++    @app.get("/api/records/{patient_id}/medications")
++    def medications(patient_id: RecordId, identity=Depends(current_user)):
++        with closing(connect(database_path)) as db:
++            db.execute("BEGIN")
++            check_patient_access(db, patient_id, identity[1])
++            return read_medications(db, patient_id)
++
++    @app.put("/api/records/{patient_id}/medications")
++    def save_medications(patient_id: RecordId, payload: MedicationCollection, identity=Depends(current_user)):
++        stamp = now()
++        user_id = identity[1]["id"]
++        with closing(connect(database_path)) as db, db:
++            db.execute("BEGIN IMMEDIATE")
++            check_patient_access(db, patient_id, identity[1])
++            db.execute("DELETE FROM patient_medications WHERE patient_id = ?", (patient_id,))
++            db.executemany("INSERT INTO patient_medications (patient_id, medication_name, reported_dose, reported_frequency, recorded_at, recorded_by_user_id) "
++                           "VALUES (?, ?, ?, ?, ?, ?)",
++                           [(patient_id, item.medication_name, item.reported_dose, item.reported_frequency, stamp, user_id) for item in payload.items])
++            db.execute("UPDATE patients SET medication_collection_status = ?, medications_reported_on = ?, "
++                       "medications_updated_at = ?, medications_updated_by_user_id = ? WHERE id = ?",
++                       (payload.collection_status, payload.reported_on.isoformat() if payload.reported_on else None, stamp, user_id, patient_id))
++            result = read_medications(db, patient_id)
++        return result
++
++    def visit_query(user, start_date=None, end_date=None, status=None):
++        clauses, parameters = [], []
++        if user["role"] != "manager":
++            clauses.append("p.assigned_volunteer_id = ?")
++            parameters.append(user["id"])
++        if start_date and end_date and start_date > end_date:
++            raise HTTPException(422, "Start date must not follow end date")
++        if start_date:
++            clauses.append("julianday(v.scheduled_at) >= julianday(?)")
++            parameters.append(day_boundary(start_date))
++        if end_date:
++            clauses.append("julianday(v.scheduled_at) < julianday(?)")
++            parameters.append(day_boundary(next_day(end_date)))
++        if status:
++            clauses.append("v.status = ?")
++            parameters.append(status)
++        where = " WHERE " + " AND ".join(clauses) if clauses else ""
++        return " FROM visits v JOIN patients p ON p.id = v.patient_id" + where, parameters
++
++    def visit_items(db, source, parameters, limit, offset=0):
++        return [dict(row) for row in db.execute(
++            "SELECT v.*, p.first_name AS patient_first_name, p.last_name AS patient_last_name, p.assigned_volunteer_id"
++            + source + " ORDER BY julianday(v.scheduled_at), v.id LIMIT ? OFFSET ?", (*parameters, limit, offset))]
++
++    @app.get("/api/visits")
++    def list_visits(start_date: date | None = None, end_date: date | None = None, status: VisitStatus | None = None,
++                    page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100), identity=Depends(current_user)):
++        source, parameters = visit_query(identity[1], start_date, end_date, status)
++        with closing(connect(database_path)) as db:
++            db.execute("BEGIN")
++            total = db.execute("SELECT COUNT(*)" + source, parameters).fetchone()[0]
++            items = visit_items(db, source, parameters, page_size, (page - 1) * page_size)
++        return {"total": total, "page": page, "items": items}
++
++    @app.get("/api/overview")
++    def overview(day: date | None = Query(None, alias="date"), identity=Depends(current_user)):
++        day = day or datetime.now(CLINIC_ZONE).date()
++        user = identity[1]
++        source, parameters = visit_query(user, day, day)
++        with closing(connect(database_path)) as db:
++            db.execute("BEGIN")
++            patient_count = db.execute("SELECT COUNT(*) FROM patients" + ("" if user["role"] == "manager" else " WHERE assigned_volunteer_id = ?"),
++                                       () if user["role"] == "manager" else (user["id"],)).fetchone()[0]
++            counts = dict.fromkeys(("scheduled", "arrived", "missed", "cancelled"), 0)
++            for row in db.execute("SELECT v.status, COUNT(*) AS count" + source + " GROUP BY v.status", parameters):
++                counts[row["status"]] = row["count"]
++            items = visit_items(db, source, parameters, 5)
++        return {"date": day.isoformat(), "timezone": "America/New_York", "patient_count": patient_count,
++                "visit_count": sum(counts.values()), "status_counts": counts, "items": items}
+diff --git a/tests/patient_helpers.py b/tests/patient_helpers.py
+new file mode 100644
+--- /dev/null
++++ b/tests/patient_helpers.py
+@@ -0,0 +1,13 @@
++"""Complete synthetic registration input and compact-list projection."""
++
++CONTACT_FIELDS = {
++    "phone_number": "(305) 555-0101",
++    "address_line_1": "100 Example Street",
++    "city": "Miami",
++    "state": "FL",
++    "postal_code": "33101",
++}
++
++
++def patient_summary(patient):
++    return {key: patient[key] for key in ("id", "first_name", "last_name", "birth_date", "assigned_volunteer_id")}
+diff --git a/tests/test_patient_profiles.py b/tests/test_patient_profiles.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_patient_profiles.py
+@@ -0,0 +1,295 @@
++from contextlib import closing
++from datetime import datetime, timedelta, timezone
++import json
++
++import pytest
++from fastapi.testclient import TestClient
++
++from backend.app import create_app
++from backend.db import connect
++from backend.migrate import migrate_database
++from backend import migrate, seed
++from backend.patient_models import CLINIC_ZONE
++from backend.patient_schema import PROFILE_SCHEMA
++from patient_helpers import CONTACT_FIELDS
++
++
++@pytest.fixture
++def clinic(tmp_path):
++    path = tmp_path / "profiles.sqlite3"
++    seed.load_database(db_path=path)
++    app = create_app(path)
++    with TestClient(app) as manager, TestClient(app) as volunteer, TestClient(app) as other, TestClient(app) as anonymous:
++        for client, username in ((manager, "andy"), (volunteer, "elodie"), (other, "jacob")):
++            assert client.post("/api/login", json={"username": username, "password": "password"}).status_code == 200
++        patients = []
++        for assignment in (2, 3, None):
++            response = manager.post("/api/records", json={
++                "first_name": "Profile", "last_name": "Example", "birth_date": "1990-01-01",
++                **CONTACT_FIELDS, "assigned_volunteer_id": assignment,
++            })
++            assert response.status_code == 201, response.text
++            patients.append(response.json()["id"])
++        yield path, app, manager, volunteer, other, anonymous, patients
++
++
++def contact(**overrides):
++    return {"first_name": "Contact", "last_name": "Example", "relationship": "sister",
++            "phone_number": "1 (305) 555-0102", "is_emergency_contact": True, **overrides}
++
++
++def report(**overrides):
++    return {"collection_status": "medications_reported", "reported_on": "2026-01-01",
++            "items": [{"medication_name": "Synthetic report", "reported_dose": "as reported", "reported_frequency": ""}], **overrides}
++
++
++def test_registration_contact_validation_and_legacy_completion(clinic):
++    path, _, manager, _, _, _, _ = clinic
++    payload = {"first_name": "Household", "last_name": "Example", "birth_date": "1990-01-01", **CONTACT_FIELDS}
++    for field in CONTACT_FIELDS:
++        omitted = {key: value for key, value in payload.items() if key != field}
++        assert manager.post("/api/records", json=omitted).status_code == 422
++        assert manager.post("/api/records", json={**payload, field: None}).status_code == 422
++        assert manager.post("/api/records", json={**payload, field: " "}).status_code == 422
++    for overrides in ({"phone_number": "305-CALL-NOW"}, {"phone_number": "5550101"},
++                      {"email": "bad@email"}, {"postal_code": "3311"}, {"postal_code": "331011234"},
++                      {"state": "XX"}, {"city": "x" * 101}, {"address_line_1": "x" * 151},
++                      {"medication_collection_status": "none_reported"}):
++        response = manager.post("/api/records", json={**payload, **overrides})
++        assert response.status_code == 422, response.text
++        assert all("input" not in issue for issue in response.json()["detail"])
++    valid = {**payload, "state": "fl", "postal_code": "01234-5678", "email": " ", "address_line_2": " "}
++    one = manager.post("/api/records", json=valid).json()
++    two = manager.post("/api/records", json=valid).json()
++    assert one["id"] != two["id"]  # Shared household contacts are allowed.
++    assert one["phone_number"] == "+13055550101" and one["state"] == "FL"
++    assert one["postal_code"] == "01234-5678" and one["email"] is None and one["address_line_2"] is None
++    assert one["medication_collection_status"] == "not_collected"
++    # Old fixture records are incomplete, not silently invented or rejected on unrelated updates.
++    assert manager.get("/api/records/1").json()["patient"]["phone_number"] is None
++    assert manager.patch("/api/records/1", json={"first_name": "Legacy"}).status_code == 200
++    assert manager.patch("/api/records/1", json={"phone_number": None}).status_code == 422
++    updated = manager.patch("/api/records/1", json=CONTACT_FIELDS).json()
++    assert updated["phone_number"] == "+13055550101"
++    with closing(connect(path)) as db:
++        assert db.execute("SELECT postal_code FROM patients WHERE id=?", (one["id"],)).fetchone()[0] == "01234-5678"
++
++
++def test_contacts_crud_parent_scope_actor_metadata_and_persistence(clinic):
++    path, _, manager, volunteer, other, anonymous, (own, foreign, _) = clinic
++    base = f"/api/records/{own}/contacts"
++    assert anonymous.get(base).status_code == 401
++    assert anonymous.post(base, json=contact()).status_code == 401
++    assert other.get(base).status_code == 403
++    assert other.post(base, json=contact()).status_code == 403
++    created = volunteer.post(base, json=contact()).json()
++    assert created["patient_id"] == own and created["is_emergency_contact"] is True
++    assert created["phone_number"] == "+13055550102"
++    assert created["created_by_user_id"] == created["updated_by_user_id"] == 2
++    assert datetime.fromisoformat(created["created_at"]).utcoffset().total_seconds() == 0
++    item_url = f"{base}/{created['id']}"
++    foreign_contact = manager.post(f"/api/records/{foreign}/contacts", json=contact()).json()
++    assert volunteer.patch(f"{base}/{foreign_contact['id']}", json={"last_name": "Must not change"}).status_code == 404
++    assert volunteer.delete(f"{base}/{foreign_contact['id']}").status_code == 404
++    assert other.patch(item_url, json={"last_name": "Denied"}).status_code == 403
++    assert other.delete(item_url).status_code == 403
++    assert anonymous.patch(item_url, json={"last_name": "Denied"}).status_code == 401
++    assert anonymous.delete(item_url).status_code == 401
++    for invalid in ({}, {"first_name": None}, {"phone_number": None}, {"is_emergency_contact": None},
++                    {"is_emergency_contact": "true"}, {"created_by_user_id": 1}, {"patient_id": foreign}, {"relationship": " "}):
++        assert volunteer.patch(item_url, json=invalid).status_code == 422
++    updated = manager.patch(item_url, json={"email": "", "relationship": "  caregiver  "}).json()
++    assert updated["created_at"] == created["created_at"] and updated["created_by_user_id"] == 2
++    assert updated["updated_by_user_id"] == 1 and updated["email"] is None and updated["relationship"] == "caregiver"
++    with TestClient(create_app(path)) as restarted:
++        restarted.post("/api/login", json={"username": "andy", "password": "password"})
++        assert restarted.get(base).json()["items"] == [updated]
++    manager.patch(f"/api/records/{own}", json={"assigned_volunteer_id": 3})
++    assert volunteer.get(base).status_code == 403
++    assert volunteer.patch(item_url, json={"first_name": "Denied"}).status_code == 403
++    assert volunteer.delete(item_url).status_code == 403
++    assert other.delete(item_url).status_code == 204
++    assert other.get(base).json()["items"] == []
++    assert manager.get("/api/records/999999/contacts").status_code == 404
++    assert manager.get("/api/records/999999999999999999999/contacts").status_code == 422
++
++
++def test_medication_collection_invariants_and_no_partial_writes(clinic):
++    _, _, manager, volunteer, _, _, (own, _, _) = clinic
++    url = f"/api/records/{own}/medications"
++    before = manager.get(url).json()
++    assert before == {"collection_status": "not_collected", "reported_on": None, "updated_at": None, "updated_by_user_id": None, "items": []}
++    saved = volunteer.put(url, json=report()).json()
++    assert saved["collection_status"] == "medications_reported" and saved["updated_by_user_id"] == 2
++    assert saved["items"][0]["recorded_by_user_id"] == 2
++    assert saved["items"][0]["reported_frequency"] is None
++    assert saved["items"][0]["patient_id"] == own
++    tomorrow = (datetime.now(CLINIC_ZONE).date() + timedelta(days=1)).isoformat()
++    for invalid in (report(items=[]), report(collection_status="none_reported"), report(reported_on=None),
++                    report(reported_on=tomorrow), report(collection_status="not_collected"),
++                    report(items=[{"medication_name": "Valid"}, {"medication_name": " "}]),
++                    report(items=[{"medication_name": "x" * 151}]),
++                    report(items=[{"medication_name": "Test", "recorded_by_user_id": 1}]),
++                    {**report(), "patient_id": 5}):
++        response = volunteer.put(url, json=invalid)
++        assert response.status_code == 422, response.text
++        assert manager.get(url).json() == saved
++    none = manager.put(url, json={"collection_status": "none_reported", "reported_on": "2026-01-02", "items": []}).json()
++    assert none["items"] == [] and none["collection_status"] == "none_reported" and none["updated_by_user_id"] == 1
++    cleared = volunteer.put(url, json={"collection_status": "not_collected", "items": []}).json()
++    assert cleared["reported_on"] is None and cleared["collection_status"] == "not_collected"
++    patient = manager.get(f"/api/records/{own}").json()["patient"]
++    assert patient["medication_collection_status"] == "not_collected" and patient["medications_updated_by_user_id"] == 2
++
++
++def test_medications_ownership_deactivation_expiry_and_export_snapshot(clinic):
++    path, app, manager, volunteer, other, anonymous, (own, foreign, unassigned) = clinic
++    url = f"/api/records/{own}/medications"
++    for client, expected in ((anonymous, 401), (other, 403)):
++        assert client.get(url).status_code == expected
++        assert client.put(url, json=report()).status_code == expected
++    for patient in (foreign, unassigned):
++        assert volunteer.put(f"/api/records/{patient}/medications", json=report()).status_code == 403
++    assert manager.put(url, json=report()).status_code == 200
++    assert manager.post(f"/api/records/{own}/contacts", json=contact()).status_code == 201
++    exported = manager.post("/api/exports").json()
++    assert exported["contact_count"] == exported["medication_count"] == 1
++    snapshot = manager.get(exported["view_url"]).json()
++    assert snapshot["contacts"][0]["patient_id"] == own and snapshot["medications"][0]["patient_id"] == own
++    assert next(p for p in snapshot["patients"] if p["id"] == own)["phone_number"] == "+13055550101"
++    manager.put(url, json=report(collection_status="none_reported", items=[]))
++    assert manager.get(exported["view_url"]).json() == snapshot
++    assert volunteer.get(exported["view_url"]).status_code == 403
++    manager.patch(f"/api/records/{own}", json={"assigned_volunteer_id": 3})
++    assert volunteer.put(url, json=report()).status_code == 403
++    manager.post("/api/volunteers/3/deactivate")
++    assert other.get(url).status_code == other.put(url, json=report()).status_code == 401
++    for session in app.state.sessions.values():
++        if session["user_id"] == 2:
++            session["expires_at"] = 0
++    assert volunteer.get("/api/overview").status_code == 401
++    manager.post("/api/logout")
++    assert manager.get(exported["view_url"]).status_code == 401
++    with TestClient(create_app(path)) as restarted:
++        restarted.post("/api/login", json={"username": "andy", "password": "password"})
++        assert restarted.get(url).json()["collection_status"] == "none_reported"
++
++
++@pytest.mark.parametrize("day,timestamps", [
++    ("2026-03-08", ["2026-03-08T04:59:59Z", "2026-03-08T05:00:00Z", "2026-03-09T03:59:59Z", "2026-03-09T04:00:00Z"]),
++    ("2026-11-01", ["2026-11-01T03:59:59Z", "2026-11-01T04:00:00Z", "2026-11-02T04:59:59Z", "2026-11-02T05:00:00Z"]),
++])
++def test_overview_visit_lists_scope_dates_pagination_and_dst(clinic, day, timestamps):
++    path, _, manager, volunteer, _, anonymous, (own, foreign, _) = clinic
++    with closing(connect(path)) as db, db:
++        for patient in (own, foreign):
++            for index, stamp in enumerate(timestamps):
++                db.execute("INSERT INTO visits (patient_id, recorded_by_user_id, scheduled_at, status, reason) VALUES (?,1,?,?,?)",
++                           (patient, stamp, "scheduled" if index % 2 else "arrived", "synthetic"))
++    assert anonymous.get("/api/overview").status_code == anonymous.get("/api/visits").status_code == 401
++    params = {"start_date": day, "end_date": day, "page_size": 1}
++    visits = volunteer.get("/api/visits", params=params).json()
++    second = volunteer.get("/api/visits", params={**params, "page": 2}).json()
++    assert visits["total"] == second["total"] == 2
++    assert visits["items"][0]["scheduled_at"] == timestamps[1]
++    assert second["items"][0]["scheduled_at"] == timestamps[2]
++    assert all(v["patient_id"] == own for v in visits["items"] + second["items"])
++    assert "phone_number" not in visits["items"][0]
++    assert manager.get("/api/visits", params=params).json()["total"] == 4
++    filtered = volunteer.get("/api/visits", params={**params, "status": "scheduled"}).json()
++    assert filtered["total"] == 1
++    summary = volunteer.get("/api/overview", params={"date": day}).json()
++    assert summary["visit_count"] == 2 and summary["timezone"] == "America/New_York"
++    assert summary["status_counts"] == {"scheduled": 1, "arrived": 1, "missed": 0, "cancelled": 0}
++    assert summary["patient_count"] == volunteer.get("/api/records").json()["total"]
++    assert manager.get("/api/overview", params={"date": day}).json()["visit_count"] == 4
++    manager.patch(f"/api/records/{own}", json={"assigned_volunteer_id": 3})
++    assert volunteer.get("/api/overview", params={"date": day}).json()["visit_count"] == 0
++    assert volunteer.get("/api/visits", params=params).json()["items"] == []
++    assert manager.get("/api/visits?start_date=2026-12-02&end_date=2026-12-01").status_code == 422
++    assert manager.get("/api/visits?status=invalid").status_code == 422
++    assert manager.get("/api/overview?date=9999-12-31").status_code == 422
++    assert manager.get("/api/overview?date=1900-01-01").json()["visit_count"] == 0
++
++
++def test_new_activity_logs_cover_denials_validation_and_no_sensitive_values(clinic):
++    _, _, manager, volunteer, other, anonymous, (own, _, _) = clinic
++    base = f"/api/records/{own}"
++    created = volunteer.post(base + "/contacts", json=contact(first_name="SECRET_CONTACT", email="private@example.com")).json()
++    volunteer.patch(base + f"/contacts/{created['id']}", json={"relationship": "SECRET_RELATIONSHIP"})
++    volunteer.delete(base + f"/contacts/{created['id']}")
++    other.post(base + "/contacts", json=contact())
++    anonymous.get(base + "/contacts")
++    volunteer.put(base + "/medications", json=report(items=[{"medication_name": "SECRET_MEDICATION"}]))
++    other.put(base + "/medications", json=report())
++    volunteer.put(base + "/medications", json=report(items=[]))
++    volunteer.get(base + "/medications")
++    volunteer.get("/api/overview")
++    volunteer.get("/api/visits")
++    logs = manager.get("/api/access-logs?page_size=100").json()["items"]
++    contacts = [r for r in logs if r["event_type"] == "contact"]
++    assert sorted(r["status_code"] for r in contacts) == [200, 201, 204, 401, 403]
++    assert all(r["patient_id"] == own for r in contacts)
++    assert {r["action"] for r in contacts} == {"create_contact", "update_contact", "delete_contact", "list_contacts"}
++    assert [r["status_code"] for r in manager.get("/api/access-logs?event_type=medication&action=save_medications&order=oldest").json()["items"]] == [200, 403, 422]
++    assert manager.get("/api/access-logs?event_type=overview&action=view_overview").json()["total"] == 1
++    assert manager.get("/api/access-logs?event_type=visit&action=list_visits").json()["total"] == 1
++    text = json.dumps(logs)
++    assert all(secret not in text for secret in ("SECRET_CONTACT", "SECRET_RELATIONSHIP", "SECRET_MEDICATION", "private@example.com", "305"))
++    assert manager.get(base + "/contacts").headers["cache-control"] == "no-store"
++
++
++def make_legacy(path):
++    # Real pre-profile schema, rather than the upgraded fresh loader.
++    with closing(connect(path)) as db, db:
++        db.executescript(seed.SCHEMA)
++        db.execute("INSERT INTO users (id,username,password_hash,first_name,last_name,role,is_active) VALUES (1,'old','unchanged','Old','Manager','manager',0)")
++        db.execute("INSERT INTO patients VALUES (1,'Legacy','Example','1990-01-01',NULL)")
++        db.execute("INSERT INTO visits VALUES (1,1,1,'2026-10-01T09:00:00-04:00','scheduled','Preserve')")
++        db.execute("INSERT INTO activity_logs (occurred_at,user_id,event_type,action,status_code,patient_id) VALUES ('2026-01-01',1,'patient','view',200,1)")
++
++
++def test_profile_migration_preserves_rows_backup_idempotence_and_indexes(tmp_path):
++    path = tmp_path / "legacy.sqlite3"
++    make_legacy(path)
++    tables = ("users", "patients", "visits", "activity_logs", "export_access_logs", "volunteer_account_logs")
++    with closing(connect(path)) as db:
++        before = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in tables}
++    backup = migrate_database(path)
++    assert backup and backup.is_file() and "before-patient-profile" in backup.name
++    with closing(connect(path)) as db:
++        for table in tables:
++            rows = [dict(row) for row in db.execute(f"SELECT * FROM {table}")]
++            if before[table]:
++                assert [{k: row[k] for k in before[table][0]} for row in rows] == before[table]
++            else:
++                assert rows == []
++        row = db.execute("SELECT * FROM patients").fetchone()
++        assert row["phone_number"] is None and row["medication_collection_status"] == "not_collected"
++        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
++        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
++    with closing(connect(backup)) as db:
++        assert "phone_number" not in {row["name"] for row in db.execute("PRAGMA table_info(patients)")}
++    assert migrate_database(path) is None
++    assert len(list(tmp_path.glob("*.before-*.sqlite3"))) == 1
++    with closing(connect(path)) as db, db:
++        db.execute("DROP INDEX idx_patient_contacts_patient")
++    assert migrate_database(path) is not None
++    assert migrate_database(path) is None
++
++
++def test_failed_profile_migration_rolls_back_all_schema_changes(tmp_path, monkeypatch):
++    path = tmp_path / "legacy.sqlite3"
++    make_legacy(path)
++    def fail(db):
++        db.execute("ALTER TABLE patients ADD COLUMN phone_number TEXT")
++        db.execute(PROFILE_SCHEMA[0])
++        raise RuntimeError("Simulated migration failure")
++    monkeypatch.setattr(migrate, "apply_profile_schema", fail)
++    with pytest.raises(RuntimeError, match="Simulated"):
++        migrate_database(path)
++    with closing(connect(path)) as db:
++        assert "phone_number" not in {row["name"] for row in db.execute("PRAGMA table_info(patients)")}
++        assert not db.execute("SELECT name FROM sqlite_master WHERE name='patient_contacts'").fetchone()
++        assert db.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 1
++    assert len(list(tmp_path.glob("*.before-*.sqlite3"))) == 1
+diff --git a/logs.md b/logs.md
+new file mode 100644
+--- /dev/null
++++ b/logs.md
+@@ -0,0 +1,6 @@
++### 2026-12-01 - Patient-profile backend overhaul
++- Goal: Implement the approved backend stage while leaving frontend redesign and showcase-fixture replacement for review.
++- Files changed: backend/app.py, backend/migrate.py, backend/seed.py, backend/patient_models.py, backend/patient_schema.py, backend/profile_api.py, backend/README.md, README.md, pyproject.toml, uv.lock, tests/patient_helpers.py, tests/test_patient_profiles.py, tests/test_backend.py, tests/test_patient_writes.py, tests/test_visit_writes.py, tests/test_volunteer_accounts.py, logs.md.
++- Key changes: Required phone/address on new registration, nullable optional email/unit, US normalization/validation, additive legacy-safe profile migration, related-person CRUD, atomic current medication reporting with explicit collection states, scoped overview and global visit APIs, metadata-only activity logs, consistent expanded export snapshots, and Windows-compatible Eastern timezone data. Existing list shape, assignment rules, account controls, session-bound exports, and prior security checks remain.
++- Tests or verification performed: Full backend suite passed (55 tests, including direct ownership attacks, reassignment/deactivation, DST boundaries, migration idempotence/rollback, contact validation, medication states/persistence, and sanitized logs). git diff --check passed. Applied migration to the working database after automatic backup, compared every original column value in all existing tables, checked SQLite integrity/foreign keys, and verified rerunning migration made no changes.
++- Notes (no secrets): Preserved four accounts, 200 patients, 250 visits, and all existing logs; new contact/medication tables are empty. No patient reset, fixture regeneration, frontend edit, preview server, or backend restart performed. Existing registration UI needs the new phone/address fields before it can create patients; new APIs can be reviewed through /docs after restarting the backend. The migration backup is in the ignored data directory. Patient-reported medication lists are unverified/current only, with last-successful-save-wins updates; logs remain non-atomic and are not a complete clinical history. Existing dependency deprecation warning remains unrelated to this change.

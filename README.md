@@ -1,5 +1,7 @@
 # Clinic management demo
 
+**Backend overhaul review stage:** new patient contact fields, related persons, medication reporting, overview, and global visit APIs are ready for API review. See [the backend contract and migration notes](backend/README.md). The frontend and saved demo fixture are unchanged; the existing registration form will return validation errors until it is extended with the new required phone/address fields. Run `uv sync --dev`, migrate, and restart the backend before reviewing `/docs`.
+
 This local showcase application uses synthetic data to demonstrate patient creation and editing, volunteer assignments, visit creation and status updates, volunteer account management, manager-only JSON exports, and access logging. The React frontend connects to a FastAPI backend with SQLite storage. Volunteers can manage only their assigned patients; managers control assignments, accounts, exports, and log review.
 
 The **English / Español** toggle on the login page and workspace header switches interface labels, notices, common errors, and displayed dates without clearing forms or changing permissions. The browser remembers the preference using `localStorage` (`clinic-language`); open tabs on the same site also follow changes. Names, usernames, passwords, entered visit reasons, and exported JSON stay as written. Spanish interface copy lives in `frontend/src/translations.es.json`; browser-provided date pickers and native validation popups may follow the browser or operating system language.
@@ -121,7 +123,7 @@ Managers can filter the patient list using **Patient assignment**: **All patient
 
 The API equivalents are `GET /api/records?assigned_volunteer_id=2` and `GET /api/records?unassigned=true`; both accept the existing `page` and `page_size` parameters. Sending both assignment filters together returns `400`. Volunteers have no assignment-filter control and requests to use either filter return `403`; their normal record list remains restricted to their own assigned patients. No schema migration is required for this filter.
 
-Creation requires `first_name`, `last_name`, and `birth_date` (a calendar date such as `1990-02-10`). Names are trimmed and must contain 1-100 characters; birth dates must be valid and cannot be in the future. Unknown fields are rejected. Creation returns `201` with the saved patient object; updates return `200` with the saved patient object, using the same fields as the `patient` object in the detail response. New patients start with no visits.
+Creation requires `first_name`, `last_name`, `birth_date`, `phone_number`, `address_line_1`, `city`, `state`, and `postal_code`. `email` and `address_line_2` are optional. See the [backend profile contract](backend/README.md) for validation and legacy-record behavior. Unknown fields are rejected. Creation returns `201` with the saved patient object; updates return `200`. New patients start with no visits and medication state `not_collected`.
 
 A manager can create a patient with an optional `assigned_volunteer_id`, change an existing assignment, or explicitly send `null` to remove one. A new non-null assignment must refer to an active user whose role is `volunteer`; managers, nonexistent accounts, and inactive volunteers are rejected with `422`. For example:
 
@@ -130,6 +132,11 @@ A manager can create a patient with an optional `assigned_volunteer_id`, change 
   "first_name": "Sample",
   "last_name": "Patient",
   "birth_date": "1990-02-10",
+  "phone_number": "(305) 555-0101",
+  "address_line_1": "100 Example Street",
+  "city": "Miami",
+  "state": "FL",
+  "postal_code": "33101",
   "assigned_volunteer_id": 2
 }
 ```

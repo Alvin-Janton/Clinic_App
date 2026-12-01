@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from backend.db import DEFAULT_DB_PATH, ROOT, VOLUNTEER_LOG_SCHEMA, connect, hash_password
+from backend.patient_schema import apply_profile_schema
 
 
 FIXTURE_PATH = ROOT / "data" / "seed.json"
@@ -163,6 +164,7 @@ def load_database(fixture_path: Path = FIXTURE_PATH, db_path: Path = DEFAULT_DB_
     try:
         connection.executescript(SCHEMA)
         with connection:
+            apply_profile_schema(connection)
             connection.executemany(
                 "INSERT INTO users (id, username, password_hash, first_name, last_name, role) "
                 "VALUES (?, ?, ?, ?, ?, ?)",

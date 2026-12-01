@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.seed import load_database
+from patient_helpers import CONTACT_FIELDS
 
 
 @pytest.fixture
@@ -17,6 +18,7 @@ def clinic(tmp_path):
         for name, assignment in (("own", 2), ("other", 3), ("unassigned", None)):
             patients[name] = manager.post("/api/records", json={
                 "first_name": "Visit", "last_name": name, "birth_date": "1990-02-10",
+                **CONTACT_FIELDS,
                 "assigned_volunteer_id": assignment,
             }).json()["id"]
         yield path, app, manager, volunteer, other, anonymous, patients
