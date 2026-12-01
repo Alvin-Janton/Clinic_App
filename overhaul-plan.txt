@@ -1,0 +1,190 @@
+Title: Clinic showcase overhaul - complete implementation plan
+Date: 2026-12-01
+Repo: C:\Users\alvin\OneDrive\Desktop\CIS3950\Clinic_App
+
+Goal:
+- Expand the synthetic-data clinic demo with patient contact information, related persons, and patient-reported current medications.
+- Provide 24 initial patients (eight per seeded volunteer) and a Miami-inspired, bilingual UI with persistent sidebar navigation and full patient profiles.
+- Retain React/TypeScript/Vite/Tailwind, FastAPI, SQLite, existing accounts, server-enforced permissions, protected exports, and access logging. This document is a plan, not authorization to change application code or reset the database.
+
+Plan:
+
+1) Establish the baseline and implementation stages.
+   Areas: backend/app.py, db.py, seed.py, migrate.py; frontend/src/api.ts; existing tests and README.md.
+   - Work in the current repository/branch when implementation is requested. Preserve any user changes and establish a rollback point before major changes.
+   - Use HospitalRun as a navigation/workflow reference, not as a fork or a replacement stack. Use the supplied Miami images for palette inspiration without copying their graphics or branding.
+   - Stage delivery: schema/backend first; review generated fixture before replacing demo data; frontend shell/pages next; integration and showcase verification last. Backend work stops for review before frontend implementation unless the user authorizes a combined pass.
+   - Keep schema upgrades separate from the explicit showcase-data replacement. Neither application startup nor an ordinary migration may silently reduce patient counts or clear logs.
+   - Update API contracts with backend implementation before frontend forms depend on them. Preserve existing endpoint names and behavior where practical.
+   Completion: a runnable/testable backend contract before the UI overhaul depends on it.
+
+2) Extend the relational schema and migration.
+   Areas: backend/db.py, backend/seed.py schema, backend/migrate.py.
+
+   PATIENTS - keep the current table and identifiers.
+   Existing fields:
+   - id: INTEGER primary key.
+   - first_name, last_name: required trimmed TEXT, 1-100 characters each.
+   - birth_date: required ISO calendar date TEXT; cannot be in the future.
+   - assigned_volunteer_id: nullable foreign key to users.id. New assignments require an active volunteer. Managers may leave a patient unassigned; a volunteer's newly created patient is automatically assigned to that volunteer.
+   New contact fields:
+   - phone_number: required TEXT for new/completed registrations.
+   - email: optional TEXT, maximum 254 characters.
+   - address_line_1: required trimmed TEXT, maximum 150 characters.
+   - address_line_2: optional trimmed TEXT, maximum 150 characters.
+   - city: required trimmed TEXT, maximum 100 characters.
+   - state: required two-letter US state/DC code, normalized to uppercase.
+   - postal_code: required TEXT containing five digits or ZIP+4; preserve leading zeros.
+   Medication collection metadata:
+   - medication_collection_status: required TEXT enum, default not_collected; allowed values not_collected, none_reported, medications_reported.
+   - medications_reported_on: optional ISO date, required when a patient has reported medications or explicitly reported none; cannot be in the future.
+   - medications_updated_at: optional server UTC timestamp.
+   - medications_updated_by_user_id: optional foreign key to users.id, assigned by the server on a collection save.
+
+   PATIENT_CONTACTS - new table; zero or many related persons per patient.
+   - id: INTEGER primary key; patient_id: required, indexed foreign key to patients.id.
+   - first_name, last_name: required trimmed TEXT, 1-100 characters each.
+   - relationship: required trimmed TEXT, 1-50 characters; e.g. parent, spouse, sibling, caregiver. Free text is preserved rather than automatically translated.
+   - phone_number: required TEXT using the patient's phone normalization rule.
+   - email: optional TEXT with the same email validation.
+   - is_emergency_contact: required INTEGER boolean, default 0, constrained to 0/1.
+   - created_at, updated_at: required server UTC timestamps.
+   - created_by_user_id, updated_by_user_id: required foreign keys to users.id.
+   - Multiple emergency contacts are allowed; no ranking feature. Related persons have no login or implicit record-access rights.
+
+   PATIENT_MEDICATIONS - new table; zero or many entries in the patient's current reported collection.
+   - id: INTEGER primary key; patient_id: required, indexed foreign key to patients.id.
+   - medication_name: required trimmed TEXT, 1-150 characters.
+   - reported_dose, reported_frequency: optional trimmed TEXT, maximum 100 characters each.
+   - recorded_at: required server UTC timestamp.
+   - recorded_by_user_id: required foreign key to users.id.
+   - Patient-level collection date/status applies to these rows. A save replaces the current collection atomically and assigns row IDs/recording metadata on the server. IDs are not longitudinal medication identifiers; the actor is the staff member recording the report, not a prescriber.
+   - No medication history, prescriptions, interaction checks, dose suggestions, dispensing, or inventory. UI identifies every entry as patient-reported/unverified.
+
+   Relationships/validation:
+   - Keep users and visits separate, with their existing relationships. Do not repeat patient address/phone on visits or introduce another appointments table.
+   - One current patient phone/email/address fits on patients. Multiple related persons and medications justify separate tables. Do not add insurance, pharmacy, address-history, or drug-catalog tables.
+   - Do not make names, phones, emails, or addresses unique; households may share details. No automatic patient merging.
+   - Proposed phone rule: accept common US formatting and optional leading country code 1; remove formatting, require 10 national digits, store canonical +1 followed by those digits as TEXT. Extensions, international numbers, and ownership verification are out of scope.
+   - Validate supplied email syntax without sending mail or checking deliverability. Optional blanks become NULL. Trim ordinary text but preserve meaning/case except the state code. Reject blank required fields, unsupported state codes, invalid ZIP formats, unknown fields, and user-supplied server metadata.
+   - Use parameterized queries, explicit length validation, foreign-key enforcement, and write transactions. SQLite remains sufficient.
+
+   Migration:
+   - Extend existing backup-before-change migration so it detects all new schema independently of its current is_active/account-log early exit. It must be safe to rerun, with no extra work/backup when already current.
+   - Ordinary migration preserves accounts, IDs, assignments, visits, and logs. Add legacy contact columns as nullable initially; expose missing values as incomplete, require full contact details on new registrations, and require completion when saving the full patient form.
+   - Explicit null/blank mandatory-contact changes are rejected; unrelated PATCH requests may leave legacy gaps unchanged. The new synthetic fixture provides complete values for all showcase patients. Fresh and upgraded schemas have equivalent API behavior.
+   - Never invent contact data during a generic migration. Legacy medication status defaults to not_collected with no rows or report date.
+   Completion/review: schema and migration verified on a disposable copy, with a usable backup.
+
+3) Implement backend workflows, permissions, logs, and expanded exports.
+   Areas: backend/app.py; shared validation/ownership helpers as needed; tests; frontend/src/api.ts contracts.
+
+   Patient routes:
+   - Extend POST/PATCH /api/records and GET /api/records/{patient_id} for contact information and collection metadata. Keep the patient list compact rather than sending addresses/medications on every row.
+   - Preserve name search, manager assignment/unassigned filtering, scoped counts, and pagination. New registration does not require related persons or medication collection.
+   Related-person routes:
+   - GET/POST /api/records/{patient_id}/contacts for listing/creation.
+   - PATCH/DELETE /api/records/{patient_id}/contacts/{contact_id} for editing/removal. Require both IDs to match. UI confirms removal.
+   Medication routes:
+   - GET /api/records/{patient_id}/medications returns collection status, reported date, saved-by/time metadata, and items.
+   - PUT /api/records/{patient_id}/medications atomically saves the full current collection and collection state. The UI stages row additions/edits/removals until Save; there are no partial collection writes.
+   - not_collected requires zero items and no report date. none_reported requires zero items and an explicit report date. medications_reported requires at least one named entry and a report date.
+   - Removing the final row must not silently assert that the patient takes no medications. Require an explicit state decision or reset to not_collected. Set all row IDs, actor references, and timestamps server-side.
+   Overview/visit-list routes:
+   - GET /api/overview?date=YYYY-MM-DD returns scoped patient totals and selected-date visit counts/status breakdown.
+   - GET /api/visits supports page/page_size, optional clinic-local date range, and optional visit status. Include the minimum permitted patient identity needed for profile links.
+   - Interpret calendar filters in America/New_York and convert day boundaries to instants; compare timestamps chronologically, including daylight-saving changes.
+
+   Permissions and failures:
+   - Managers may manage all patient records, related persons, and reported medication lists. Active volunteers may manage only their currently assigned patients. This is a demo staff policy, not a professional clinical-role model.
+   - Every new read/write endpoint checks current session, active status, and patient ownership on the server. Child IDs, frontend-hidden controls, body-supplied roles, or a prior profile-page check never establish authorization.
+   - Check ownership within the write transaction so reassignment cannot race the authorization/write sequence. Verify parent/child relationships, and never accept actor IDs from clients.
+   - Use consistent 401 missing/expired session, 403 unauthorized, 404 missing/mismatched record, and 422 invalid-input behavior. Preserve sanitized validation errors that omit submitted input values.
+   - Overview and global visit filters/counts/pagination must operate on the authorized subset first. Reassignment/deactivation takes effect on subsequent requests, as in the current app.
+
+   Logs and exports:
+   - Extend activity event/action filters for related-person reads/creates/edits/removals, medication collection reads/saves, overview, and global visit-list reads. Retain existing log types/actions.
+   - Record actor, patient ID when applicable, action, response outcome, and time, including denied/invalid attempts. Do not log contact values, medication names/doses, request bodies, tokens, or new form contents.
+   - Update access-log labels/filters on the frontend. Keep manager-only monitoring and existing volunteer-account/export log contracts.
+   - Expand export JSON with patient contact/collection fields, contacts and medications arrays, and their counts while retaining patients and visits arrays. Read all arrays/counts within one SQLite read transaction for a consistent snapshot. Exclude credentials, hashes, and access logs.
+   - Preserve POST export creation, manager-only/session-bound retrieval, in-memory storage, expiry, logout invalidation, and cross-tab logout refresh. Previously generated snapshots do not change after later edits.
+   Completion/review: backend workflow and adversarial permission tests pass before frontend implementation.
+
+4) Produce and review the 24-patient fixture and explicit showcase reset.
+   Areas: backend/seed.py, data/seed.json, fixture-dependent tests, README.md; migration only for schema upgrades.
+   - Generate deterministic synthetic data into a locally saved, reviewable JSON fixture. Exactly 24 patients: eight each for seeded volunteers Elodie Coleman, Jacob Schnellinger, Kwesi Mcneishie. Andy Sotomayor remains the manager.
+   - Keep varied first/last names and the established 1986-1996 birth-year range as a fixture choice, not a restriction on new patients.
+   - Supply complete fictional US addresses and fictional-use phone numbers. Use example.com emails. Vary missing optional email/unit fields and include shared household contacts. Never send real messages or calls.
+   - Proposed visit fixture: 36 visits, one per patient plus a second for 12 patients, covering scheduled/arrived/missed/cancelled. Retain the historical October 1-7, 2026 demo week; new app visits are not limited to it.
+   - Proposed related-person fixture: eight patients with none, eight with one, eight with two, for 24 contacts total. Vary relationship and emergency-contact status.
+   - Proposed medication fixture: eight not_collected, eight none_reported, eight medications_reported. Four of the last group report one entry and four report two, for 12 medication entries. Examples represent invented patient reports, not treatment guidance.
+   - Keep foreign keys/collection states valid and all recording actors mapped to retained accounts. Replace obsolete 200-patient/250-visit expectations in tests/docs and the separate 64-patient mock population.
+   - Exactly eight per volunteer describes the initial fixture. Creating/reassigning patients later must not be restricted to maintain that count. Unassigned remains a supported manager workflow, despite none in the initial fixture.
+   - Keep normal seed loading non-destructive. Add a separately named explicit showcase reset for an existing database: stop backend, back up database/old fixture, validate candidate, then replace patient-dependent records and clear old demo logs in one transaction; verify integrity and restart to clear old sessions/exports.
+   - Preserve existing users, IDs, password hashes, and active flags. Map fixture actors/assignments by seeded username rather than assuming local IDs. Fail before reset if a required seeded volunteer is missing/inactive; resolve explicitly rather than silently reactivating or replacing accounts.
+   - The reset intentionally replaces old patient/visit/contact/medication data and clears demo logs from the active DB. Backup retains the original state. Ordinary migration/startup never invokes it. Backups remain Git-ignored.
+   Completion/review: inspect the JSON and candidate database before applying the reset to the working demo.
+
+5) Build the Miami design system and application shell.
+   Areas: frontend/src/styles.css, App.tsx; proposed shared Layout/Navigation/Form components; package manifest if adding routing.
+   - Palette: navy #102A36 sidebar/headings; deep teal #087F8C primary actions; aqua #67D5DF selected accents; pink #D63384 secondary highlights; peach #FFC785 sparingly; off-white #F5F8FA background; white content surfaces.
+   - Centralize colors, spacing, typography, borders, focus rings, and reusable buttons/fields. Replace scattered legacy blue/green styles across login, records, volunteers, and logs. Retain distinct semantic success/warning/error states with text/icons.
+   - Light-mode-first, readable clinic workspace. Verify contrast before choosing foreground/background pairs; bright aqua/pink are accents rather than assumed accessible text backgrounds. No copied jacket graphics, sports logos, heavy neon decoration, or cursive body text.
+   - Persistent desktop sidebar: Overview, Patients, Visits, manager-only Volunteers and Access logs. Mobile collapses to an accessible navigation drawer. Top bar retains clinic identity, English/Espanol selection, signed-in account/role, and sign out.
+   - Proposed small dependency: React Router for real page navigation. Keep existing React/Vite stack and /exports/{id} viewer. Proposed app paths: /overview, /patients, /patients/new, /patients/:patientId, /patients/:patientId/edit, /visits, /volunteers, /access-logs. Profile tabs use query state.
+   - Support direct links, refresh, Back/Forward, active navigation, page titles, focus placement, and unauthorized routes. Client guards improve UX but never replace API checks. Document SPA fallback requirements for production preview/hosting.
+   - Preserve unsaved forms across language switching; warn before navigation/sign-out would discard edits. Keep keyboard access, clear focus, Escape behavior, and drawer/modal focus restoration.
+   Completion: review shell/tokens before extending the styling to all screens.
+
+6) Replace the patient side panel with full profiles and forms.
+   Areas: split frontend/src/App.tsx into patient-list/profile pages; adapt PatientForm.tsx, Visits.tsx, api.ts; new related-person/medication components; i18n.tsx and translations.es.json.
+   - Patients page retains partial-name search, manager assignment/unassigned filtering, scoped count, 20-row pagination, loading/errors/empty states, New patient, and export controls. Patient rows navigate to profiles.
+   - Registration requires names, DOB, phone, and US address. Email/unit are optional. Manager sees assignment selection; volunteer is auto-assigned. Save the patient first, then add contacts/medications/visits.
+   - Profile header shows name, patient number, birth date, assigned volunteer, Edit patient, and Add visit. Do not crowd list rows with the entire contact/clinical profile.
+   - Four tabs: General information, Related persons, Patient-reported medications, Visits.
+   - General shows demographics/contact/address fields and assignment. Related persons supports add/edit/remove with emergency badges and confirmation on removal; no user accounts or implied consent/access rights.
+   - Medications clearly states patient-reported/unverified and displays Not yet collected / Patient reports none / Medications reported. Show report date, recorder/time, name and optional dose/frequency. Stage all list changes, save once, and enforce explicit empty-list meaning.
+   - Visits reuses existing create/status flows and original creator metadata. General Visits and profile views use the same records; retain Eastern-time display and current timezone-aware input behavior.
+   - Handle 401/403 after session expiry, reassignment, or deactivation by clearing stale sensitive details/forms and explaining access loss. Do not carry one patient's form state into another profile.
+   - Translate new labels, errors, statuses, route titles, confirmations, help/empty/loading text, and accessible labels. Preserve names, credentials, addresses, relationship text, medication/dose/frequency text, visit reasons, and JSON keys/data except agreed input normalization. Localize display dates without changing stored values.
+   Completion/review: patient registration through related persons, medication reporting, and visits works in both languages against the real backend.
+
+7) Complete overview, visits workspace, manager pages, and preview parity.
+   Areas: proposed Overview/VisitsWorkspace pages, Volunteers.tsx, AccessLogs.tsx, api.ts, mock/mockApi.ts, README.md, LOVABLE-REDESIGN-NOTES.md.
+   - Overview shows scoped patient total, selected-date visit status counts, a compact visit list with patient links, and useful shortcuts. Do not invent clinical outcome/performance metrics.
+   - Default date filters to the current Eastern date. Offer an explicit October 7, 2026 demo-date shortcut so historical fixture visits can be shown without changing the system clock or calling them today's appointments. Empty dates remain honest empty states.
+   - Visits workspace adds date-range/status filters, pagination, profile links, and existing visit/status actions through the permitted patient's profile. All totals/filters stay scoped on the server.
+   - Restyle volunteer create/deactivate and access-log review with the new shell. Preserve active/inactive/target-account information, combined filters, chronological sorting, denials, and existing permissions. Include the new activity labels/actions.
+   - Keep the intentional volunteer export-denial demonstration. Label manager exports as all-clinic exports independent of patient-list filters/search.
+   - Update the opt-in mock adapter to the new schema, 24-patient fixture, collection invariants, permission-shaped behavior, and routes. Prefer deriving preview data from the reviewed fixture, excluding credentials/hashes, instead of maintaining another random population.
+   - Mock stays off by default and is not a security boundary. Document tab-local sessions/exports and no persistence. Final access-control/export evidence uses FastAPI, not the mock.
+   - Update README with schema, migrations versus reset, fixture counts/dates, route contract, permissions, medication semantics, language behavior, startup and rollback. Retain historical Lovable attribution but mark old layout/mock descriptions as superseded.
+   Completion: coherent navigation/workflow across all pages and accurate setup documentation.
+
+8) Run acceptance checks and prepare a reproducible showcase.
+   Areas: existing backend tests plus focused new tests; frontend type/build checks; real-backend browser verification on disposable data; README/demo walkthrough.
+   - Update obsolete fixture assumptions while preserving existing behavioral permission assertions. Run the full backend suite using temporary databases, plus TypeScript and production build.
+   - Validate mandatory/optional fields, NULL handling, shared contacts, phone formats, ZIP leading zeros/ZIP+4, invalid state/email, lengths, and rejected unknown/server-owned fields.
+   - Attack every new endpoint directly: anonymous access; another volunteer's patient/contact IDs; mismatched child/parent; metadata/role spoofing; reassignment before writes; inactive accounts; overview/visit count leakage. Confirm no unauthorized payload and sanitized attempt logging.
+   - Check medication state/date/list invariants, atomic rollback, explicit none-reported handling, actor/time metadata, and persistence. Whole-list replacement is intentional; document simultaneous saves as last-successful-save-wins rather than claiming conflict merging or medication history.
+   - Test old/current schema migration, idempotence, backups, legacy incomplete records, preserved accounts/history, missing-DB refusal, and reset failure rollback. Verify 24 patients/eight each, valid children, expected fixture counts, clean logs, and preserved account hashes/flags.
+   - Check expanded export arrays/counts come from one snapshot, manager-only access, session ownership, expiry/logout invalidation, and unchanged prior exports after edits. Never treat mock-only success as backend security evidence.
+   - Browser-test desktop/mobile layout, keyboard/focus, direct routes/refresh, Back/Forward, unsaved-change warnings, form errors, reassignment recovery, English/Spanish text fit/persistence, and unchanged entered content.
+   - Verify a clean documented setup using the saved fixture. Rehearse manager overview -> register/assign patient -> add related person and reported medications -> schedule visit -> assigned volunteer updates attendance -> other volunteer's direct request denied -> manager reviews logs/export -> language switch.
+   - Record actual results and known limits. Poster/slides and a timed presentation script are separate deliverables; this plan supplies the demo foundation without inventing test results or compliance claims.
+   Completion/review: reproducible tested build, reviewed fixture, rollback instructions, and honest limitation list.
+
+Risks/Notes:
+- This document supersedes the earlier patient-contact-only .txt scope. Planning only: no code/dependency/schema/seed/reset changes have been made.
+- Agreed scope: fictional patient data, US addresses, mandatory patient phone/address, optional email/unit, 24 initial patients/eight per volunteer, related persons, patient-reported medications, Miami palette, bilingual interface, sidebar/full profiles.
+- Proposed defaults subject to review: canonical +1 phone format, whole-list medication saves, 36 visits/24 related contacts/12 medication entries, historical October fixture week, React Router, and overview/global-visit read endpoints. These details were selected to make implementation concrete; they are not additional user requirements.
+- Mandatory contact details are demo choices, not a real-clinic policy for refusing registration/care. No real patient data, communications, or clinical claims.
+- Ordinary migration preserves data. Explicit showcase reset intentionally replaces patient-dependent content and clears demo logs after backup; preserving accounts includes inactive flags. Missing/inactive required fixture users need explicit resolution.
+- Out of scope: insurance/sex fields, billing, diagnoses, labs, prescribing, dispensing, inventory, medication history/verification, uploads, patient portal, external services, offline sync, multiple patient addresses, production deployment/security overhaul, and dark mode unless requested later.
+- Keep local SQLite and current in-memory sessions/exports. Existing shared seed passwords, local-file access, non-atomic post-response logging, in-flight deactivation, and other prototype limitations remain; do not claim HIPAA compliance, tamper-proof logs, or production readiness.
+- Main risk is scope/regression. Prioritize protected data workflows, fixture, shell, and four profile tabs over optional visual flourishes; do not expand toward every HospitalRun module.
+
+Tests/Verification:
+- Inspected current backend routes/schema/migration/seed; frontend API/types, App/navigation, styles, language utilities and package manifest; mock, existing test assumptions, and README/change notes.
+- Current git status showed only the earlier untracked .txt planning artifact; do not assume that remains true when implementation starts.
+- No implementation tests run for this planning-only task. Step 8 defines future acceptance checks, not results already achieved.

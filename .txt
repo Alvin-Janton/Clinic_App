@@ -1,0 +1,26 @@
+Title: Patient contact information and database structure - proposed scope
+Status: Superseded by overhaul-plan.txt (2026-12-01). The remaining content is historical; use the complete overhaul plan for implementation.
+Date: 2026-11-30
+Repo: C:\Users\alvin\OneDrive\Desktop\CIS3950\Clinic_App
+
+Goal:
+- Plan a small expansion of patient demographics for the synthetic-data showcase. No application code or database changes yet.
+- Require one phone number and one address, allow an optional email, and preserve volunteer assignment restrictions.
+
+Plan:
+1) Keep SQLite and the existing patients/users/visits relationships. Store current contact information on patients; each patient has at most one phone, email, and address in this scope.
+2) Retain patients.id, first_name, last_name, birth_date, and nullable assigned_volunteer_id (foreign key to users.id). Propose new TEXT columns: phone_number, email, address_line_1, address_line_2, city, state, postal_code. New registrations require phone_number, address_line_1, city, state, and postal_code. Email and address_line_2 are nullable. Assignment remains optional for managers and automatic for volunteers.
+3) Assume US addresses for the initial showcase, pending agreement. Validate nonblank required text, two-letter state codes, and five-digit or ZIP+4 postal codes. Phone and ZIP values remain text, including leading zeros and formatting; accept common phone formatting. Define the exact phone normalization rule before implementation. Validate email only when supplied; store blank optional fields as NULL. Do not make phone/email/address unique because households can share them.
+4) When implementation is approved, update backend patient models, create/update/read/export queries and synthetic fixtures, then frontend patient forms/details and English/Spanish labels. Keep lists compact and do not add contact values to access logs. Preserve existing ownership checks for all patient operations.
+5) Before implementation, choose how existing synthetic rows receive missing required contacts: an explicit, reviewable synthetic backfill or a staged migration that leaves legacy contact fields nullable until corrected. Back up the database, preserve IDs/assignments/visits/accounts/logs, and extend backend/migrate.py without reseeding away live demo changes.
+
+Risks/Notes:
+- Proposed scope, not a finalized migration or authorization to implement.
+- Exclude insurance, sex, multiple contacts/addresses, address history, and address verification services for this phase.
+- Current contact information belongs to the patient, not duplicated on each visit. Existing visit reason and status remain in visits; staff credentials stay in users.
+- Mandatory address/phone are showcase assumptions, not a claim that a real clinic should refuse registration without them.
+- No real patient data; synthetic contacts must be clearly fictional. Required legacy values must not be silently invented or filled with placeholder defaults that appear genuine.
+
+Tests/Verification:
+- Inspected backend/seed.py patient/users/visits schema and backend/migrate.py. No tests run because this is planning only.
+- Future verification: required/optional validation; shared household contacts; ZIP leading zeros; phone formatting; migration preserves existing history and reruns safely; new fields persist and export correctly; volunteer ownership checks and bilingual labels remain intact.
