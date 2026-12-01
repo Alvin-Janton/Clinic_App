@@ -1,6 +1,6 @@
 # Patient-profile backend: review stage
 
-This stage implements schema and APIs only. The existing UI, preview mock, saved 200-patient fixture, and demo population have not been replaced. The 24-patient showcase fixture and new forms are subsequent stages.
+The schema/APIs and 24-patient showcase fixture are implemented. The frontend and its opt-in preview mock are unchanged. The fixture has eight patients per seeded volunteer, 36 October 1-7, 2026 visits, complete synthetic US contact information, and no initial related persons or medications. All medication states begin as `not_collected`; new UI/forms remain a subsequent stage.
 
 ## Upgrade and review
 
@@ -120,4 +120,10 @@ Exports now read `patients`, `visits`, `contacts`, and `medications` within one 
 uv run python -m pytest -q
 ```
 
-Tests use temporary databases and cover legacy preservation/backup/idempotence/rollback, required and optional validation, contact parent substitution, ownership/reassignment/deactivation, medication states/atomicity/persistence, scoped counts and pagination across both daylight-saving transitions, export snapshots, and sanitized attempt logs. No synthetic-patient reset is performed by the tests or migration.
+Tests use temporary databases and cover legacy preservation/backup/idempotence/rollback, required and optional validation, contact parent substitution, ownership/reassignment/deactivation, medication states/atomicity/persistence, scoped counts and pagination across both daylight-saving transitions, export snapshots, and sanitized attempt logs. Showcase-reset tests additionally check whole-fixture validation, unchanged accounts/password hashes/active flags, staff-ID remapping, log clearing, backups, and rollback on insert failure. No test resets the working database; ordinary migration never resets patients.
+
+## Explicit showcase reset
+
+With the backend stopped and schema migrated, run `uv run python -m backend.seed reset-showcase` from the project root. The loader's ordinary `load` action still refuses to overwrite an existing database. Reset first validates the full 24-patient/36-visit fixture, empty initial contacts/medications, synthetic contact formats, IDs/references, and eight-per-volunteer balance. All four seeded staff accounts must exist with the expected roles and be active. Missing/inactive accounts cause failure before mutation; they are never silently recreated or reactivated.
+
+Reset makes a consistent `clinic.before-showcase-<UTC timestamp>-<suffix>.sqlite3` backup, takes a write lock, rechecks staff, clears patient-dependent rows and old activity/export/account demo logs, and inserts the validated fixture in one transaction. User rows, IDs, credentials, and active states are preserved, including extra accounts; fixture references map to existing staff IDs by username. Failed writes roll back all deletions. Restart the backend afterward so old sessions/export snapshots cannot survive the new patient-ID population. This command assumes all backend workers are stopped; it cannot clear another process's in-memory state. Previous fixture JSON is backed up before replacing the saved file during this showcase update.

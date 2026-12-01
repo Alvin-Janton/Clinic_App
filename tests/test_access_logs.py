@@ -56,8 +56,9 @@ def test_authentication_and_patient_logs(tmp_path):
         records = client.get("/api/records").json()["items"]
         allowed = records[0]["id"]
         assert client.get(f"/api/records/{allowed}").status_code == 200
-        with closing(connect(path)) as db:
-            denied = db.execute("SELECT id FROM patients WHERE assigned_volunteer_id IS NULL LIMIT 1").fetchone()[0]
+        with closing(connect(path)) as db, db:
+            denied = db.execute("SELECT id FROM patients WHERE assigned_volunteer_id != 2 LIMIT 1").fetchone()[0]
+            db.execute("UPDATE patients SET assigned_volunteer_id = NULL WHERE id = ?", (denied,))
         assert client.get(f"/api/records/{denied}").status_code == 403
         assert client.get("/api/records/9999").status_code == 404
         client.post("/api/logout")

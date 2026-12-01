@@ -40,7 +40,7 @@ def test_create_update_persist_and_export_visits(clinic):
     created = volunteer.post(url(patient_id), json=visit())
     assert created.status_code == 201
     saved = created.json()
-    assert saved == {"id": 251, "patient_id": patient_id, "recorded_by_user_id": 2,
+    assert saved == {"id": 37, "patient_id": patient_id, "recorded_by_user_id": 2,
                      "scheduled_at": "2026-12-01T09:30:00-05:00", "reason": "Bloodwork", "status": "scheduled"}
     updated = manager.patch(url(patient_id, saved["id"]), json={"status": "arrived"})
     assert updated.status_code == 200
@@ -48,9 +48,9 @@ def test_create_update_persist_and_export_visits(clinic):
     # Changing status does not replace the original creator or other visit fields.
     assert volunteer.get(f"/api/records/{patient_id}").json()["visits"] == [updated.json()]
     new_export = manager.post("/api/exports").json()
-    assert old_export["visit_count"] == 250
-    assert len(manager.get(old_export["view_url"]).json()["visits"]) == 250
-    assert new_export["visit_count"] == 251
+    assert old_export["visit_count"] == 36
+    assert len(manager.get(old_export["view_url"]).json()["visits"]) == 36
+    assert new_export["visit_count"] == 37
     assert manager.get(new_export["view_url"]).json()["visits"][-1] == updated.json()
     with TestClient(create_app(path)) as restarted:
         restarted.post("/api/login", json={"username": "andy", "password": "password"})

@@ -35,20 +35,20 @@ def test_manager_creates_edits_and_persists_patient(clinic):
     created = manager.post("/api/records", json=patient(assigned_volunteer_id=2))
     assert created.status_code == 201
     record = created.json()
-    assert patient_summary(record) == {"id": 201, "first_name": "New", "last_name": "Patient",
+    assert patient_summary(record) == {"id": 25, "first_name": "New", "last_name": "Patient",
                       "birth_date": "1990-02-10", "assigned_volunteer_id": 2}
     assert record["phone_number"] == "+13055550101"
-    assert manager.get("/api/records/201").json() == {"patient": record, "visits": []}
-    assert manager.get("/api/records").json()["total"] == 201
-    updated = manager.patch("/api/records/201", json={"last_name": " Updated ", "birth_date": "1988-02-29"})
+    assert manager.get("/api/records/25").json() == {"patient": record, "visits": []}
+    assert manager.get("/api/records").json()["total"] == 25
+    updated = manager.patch("/api/records/25", json={"last_name": " Updated ", "birth_date": "1988-02-29"})
     assert updated.status_code == 200
     assert updated.json() == {**record, "last_name": "Updated", "birth_date": "1988-02-29"}
     export = manager.post("/api/exports").json()
-    assert export["patient_count"] == 201
+    assert export["patient_count"] == 25
     assert manager.get(export["view_url"]).json()["patients"][-1] == updated.json()
     with TestClient(create_app(path)) as restarted:
         restarted.post("/api/login", json={"username": "andy", "password": "password"})
-        assert restarted.get("/api/records/201").json()["patient"] == updated.json()
+        assert restarted.get("/api/records/25").json()["patient"] == updated.json()
 
 
 def test_volunteer_creation_and_edit_are_scoped(clinic):
@@ -81,7 +81,7 @@ def test_volunteer_cannot_set_assignment_even_to_self_or_null(clinic, assignment
     })
     assert response.status_code == 403
     assert patient_summary(manager.get(f"/api/records/{own['id']}").json()["patient"]) == own
-    assert manager.get("/api/records").json()["total"] == 200
+    assert manager.get("/api/records").json()["total"] == 24
 
 
 @pytest.mark.parametrize("assignment", [1, 9999, 0, -1, True, "2"])
@@ -93,7 +93,7 @@ def test_invalid_assignments_do_not_change_database(clinic, assignment):
         "first_name": "Must not change", "assigned_volunteer_id": assignment,
     }).status_code == 422
     assert manager.get("/api/records/1").json()["patient"] == before
-    assert manager.get("/api/records").json()["total"] == 200
+    assert manager.get("/api/records").json()["total"] == 24
 
 
 def test_validation_and_missing_patient(clinic):
@@ -112,7 +112,7 @@ def test_validation_and_missing_patient(clinic):
     assert manager.patch("/api/records/1", json={}).status_code == 422
     assert manager.patch("/api/records/9999", json={"first_name": "Missing"}).status_code == 404
     assert manager.get("/api/records/1").json()["patient"] == before
-    assert manager.get("/api/records").json()["total"] == 200
+    assert manager.get("/api/records").json()["total"] == 24
 
 
 def test_volunteer_directory_is_manager_only(clinic):

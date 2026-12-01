@@ -66,6 +66,8 @@ def test_registration_contact_validation_and_legacy_completion(clinic):
     assert one["postal_code"] == "01234-5678" and one["email"] is None and one["address_line_2"] is None
     assert one["medication_collection_status"] == "not_collected"
     # Old fixture records are incomplete, not silently invented or rejected on unrelated updates.
+    with closing(connect(path)) as db, db:
+        db.execute("UPDATE patients SET phone_number = NULL WHERE id = 1")
     assert manager.get("/api/records/1").json()["patient"]["phone_number"] is None
     assert manager.patch("/api/records/1", json={"first_name": "Legacy"}).status_code == 200
     assert manager.patch("/api/records/1", json={"phone_number": None}).status_code == 422

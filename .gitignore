@@ -6,6 +6,7 @@ data/*.sqlite3
 data/*.sqlite3-*
 data/*.sqlite3.bak
 data/*.sqlite3.bak.bak
+data/seed.before-showcase-*.json
 frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo

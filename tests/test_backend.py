@@ -31,7 +31,7 @@ def test_manager_patient_assignment_filters_and_pagination(clients):
         query = "unassigned=true" if assignment is None else f"assigned_volunteer_id={assignment}"
         expected = [patient for patient in patients if patient["assigned_volunteer_id"] == assignment]
         found = []
-        for page in range(1, (len(expected) + 6) // 7 + 1):
+        for page in range(1, max(1, (len(expected) + 6) // 7) + 1):
             response = manager.get(f"/api/records?{query}&page_size=7&page={page}")
             assert response.status_code == 200
             assert response.json()["total"] == len(expected)
@@ -43,7 +43,7 @@ def test_manager_patient_assignment_filters_and_pagination(clients):
     # Deactivation preserves assignments, so managers can still locate them for reassignment.
     manager.post("/api/volunteers/2/deactivate")
     assert manager.get("/api/records?assigned_volunteer_id=2").json()["total"] == sum(p["assigned_volunteer_id"] == 2 for p in patients)
-    assert manager.get("/api/records").json()["total"] == 200
+    assert manager.get("/api/records").json()["total"] == 24
 
 
 def test_volunteers_cannot_override_their_patient_scope_with_filters(clients):
@@ -95,7 +95,7 @@ def test_name_search_treats_punctuation_and_sql_as_literal_text(clients):
         assert response["items"] == [patient_summary(patient)]
         assert response["total"] == 1
     assert manager.get("/api/records", params={"search": "' OR 1=1 --"}).json()["total"] == 0
-    assert manager.get("/api/records").json()["total"] == 201
+    assert manager.get("/api/records").json()["total"] == 25
 
 
 def test_volunteer_name_search_cannot_reveal_other_patients_or_counts(clients):
@@ -132,11 +132,11 @@ def test_fixture_ranges_and_count(clients):
     login(manager, "andy")
     response = manager.post("/api/exports")
     assert response.status_code == 201
-    assert response.json()["patient_count"] == 200
-    assert response.json()["visit_count"] == 250
+    assert response.json()["patient_count"] == 24
+    assert response.json()["visit_count"] == 36
     payload = manager.get(response.json()["view_url"]).json()
-    assert len(payload["patients"]) == 200
-    assert len(payload["visits"]) == 250
+    assert len(payload["patients"]) == 24
+    assert len(payload["visits"]) == 36
     assert all(date(1986, 1, 1) <= date.fromisoformat(p["birth_date"]) <= date(1996, 9, 30)
                for p in payload["patients"])
     assert all(date(2026, 10, 1) <= datetime.fromisoformat(v["scheduled_at"]).date() <= date(2026, 10, 7)
@@ -172,8 +172,8 @@ def test_volunteer_records_are_scoped(clients):
     login(volunteer, "elodie")
     all_count = manager.get("/api/records").json()["total"]
     assigned = volunteer.get("/api/records?page_size=100").json()
-    assert all_count == 200
-    assert 0 < assigned["total"] < 200
+    assert all_count == 24
+    assert assigned["total"] == 8
     assert all(row["assigned_volunteer_id"] == 2 for row in assigned["items"])
     unassigned_patient = next(
         row["id"] for row in manager.get("/api/records?page_size=100").json()["items"]
