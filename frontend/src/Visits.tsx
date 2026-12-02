@@ -2,6 +2,7 @@ import { t, message, locale } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, Check, CircleAlert, LoaderCircle, Plus, Save } from 'lucide-react'
 import { api, ApiError, type Patient, type User, type Visit } from './api'
+import { useUnsavedChanges } from './navigation'
 
 const STATUSES: Visit['status'][] = ['scheduled', 'arrived', 'missed', 'cancelled']
 const STATUS_STYLE: Record<Visit['status'], { badge: string; dot: string }> = {
@@ -47,7 +48,7 @@ function VisitForm({ visit, busy, onSubmit, onCancel }: {
 
   return (
     <form ref={formRef} onSubmit={submit} aria-label={visit ? t('Update status for visit {id}', { id: visit.id }) : t("Add visit")} className="space-y-4 rounded-md border border-teal-200 bg-white p-3.5">
-      <h4 className="text-sm font-semibold text-[#18302e]">{visit ? t("Update visit status") : t("Add visit")}</h4>
+      <h4 className="text-sm font-semibold text-[#102a36]">{visit ? t("Update visit status") : t("Add visit")}</h4>
       <fieldset disabled={busy} className="space-y-4">
         {!visit && <>
           <label className="block text-sm font-medium">{t("Visit date and time")}<input className="field mt-1.5" type="datetime-local" required value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} aria-describedby="visit-timezone" /></label>
@@ -65,7 +66,7 @@ function VisitForm({ visit, busy, onSubmit, onCancel }: {
   )
 }
 
-export default function Visits({ patient, visits, user, onSaved, onExpired, onAccessLost, onBusy, busy, accountName }: {
+export default function Visits({ patient, visits, user, onSaved, onExpired, onAccessLost, onBusy, busy, accountName, createRequest = 0, onCreateHandled }: {
   patient: Patient
   visits: Visit[]
   user: User
@@ -75,13 +76,17 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
   onBusy: (busy: boolean) => void
   busy: boolean
   accountName: (id: number | null) => string
+  createRequest?: number
+  onCreateHandled?: () => void
 }) {
   const [editor, setEditor] = useState<'new' | number | null>(null)
+  useUnsavedChanges(editor !== null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const submitting = useRef(false)
   const sectionRef = useRef<HTMLElement>(null)
   const canManage = user.role === 'manager' || patient.assigned_volunteer_id === user.id
+  useEffect(() => { if (createRequest > 0 && canManage) { setEditor('new'); onCreateHandled?.() } }, [createRequest, canManage, onCreateHandled])
 
   function finish() {
     setEditor(null)
@@ -111,7 +116,7 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
   return (
     <section ref={sectionRef} aria-labelledby="visits-heading" className="px-5 py-6 sm:px-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-baseline gap-2"><h3 id="visits-heading" tabIndex={-1} className="text-sm font-semibold text-[#18302e]">{t("Visits")}</h3><span className="text-xs text-slate-500">{visits.length} {t("total")}</span></div>
+        <div className="flex items-baseline gap-2"><h3 id="visits-heading" tabIndex={-1} className="text-sm font-semibold text-[#102a36]">{t("Visits")}</h3><span className="text-xs text-slate-500">{visits.length} {t("total")}</span></div>
         {canManage && <button type="button" disabled={busy || editor !== null} className={secondaryButton} onClick={() => { setEditor('new'); setNotice(''); setError('') }}><Plus size={15} aria-hidden="true" />{t("Add visit")}</button>}
       </div>
       {notice && <p role="status" className="mb-4 flex items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><Check size={16} aria-hidden="true" />{message(notice)}</p>}
@@ -124,7 +129,7 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
             <span aria-hidden="true" className={`absolute left-0 top-1.5 size-2.5 rounded-full ring-4 ring-white ${style.dot}`} />
             <div className="rounded-md border border-slate-200 bg-white p-3.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="min-w-0 break-words text-sm font-semibold text-[#18302e]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visit.reason}</p>
+                <p className="min-w-0 break-words text-sm font-semibold text-[#102a36]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visit.reason}</p>
                 <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>{t(titleCase(visit.status))}</span>
               </div>
               <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><CalendarDays aria-hidden="true" size={13} className="shrink-0" /><time dateTime={visit.scheduled_at}>{new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York', timeZoneName: 'short' }).format(new Date(visit.scheduled_at))}</time></p>

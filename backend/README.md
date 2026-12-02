@@ -1,6 +1,6 @@
 # Patient-profile backend: review stage
 
-The schema/APIs and 24-patient showcase fixture are implemented. The frontend and its opt-in preview mock are unchanged. The fixture has eight patients per seeded volunteer, 36 October 1-7, 2026 visits, complete synthetic US contact information, and no initial related persons or medications. All medication states begin as `not_collected`; new UI/forms remain a subsequent stage.
+The schema/APIs and 24-patient showcase fixture are implemented. The bilingual frontend and opt-in preview mock now support the expanded profiles, related persons, and current medication reports. The fixture has eight patients per seeded volunteer, 36 October 1-7, 2026 visits, complete synthetic US contact information, and no initial related persons or medications. All medication states begin as `not_collected`. See the repository README for the showcase UI and walkthrough.
 
 ## Upgrade and review
 

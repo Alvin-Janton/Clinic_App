@@ -1,7 +1,9 @@
 // PREVIEW-ONLY MOCK. Synthetic data, in-memory only, never persisted to browser storage.
 // Enabled only when VITE_CLINIC_MOCK=true. It mirrors the backend's role checks so the
 // redesigned UI can be reviewed without the FastAPI service; it is NOT a security boundary.
-import { ApiError, type AccessLogPage, type ClinicApi, type ExportResult, type Patient, type User, type Visit } from '../api'
+import { ApiError, type AccessLogPage, type ClinicApi, type ExportResult, type Patient, type PatientProfile, type Contact, type ContactInput, type MedicationCollection, type MedicationInputCollection, type WorkspaceVisit, type User, type Visit } from '../api'
+
+import seed from '../../../data/seed.json'
 
 const DEMO_PASSWORD = 'password' // public synthetic-demo password, as shown on the sign-in screen
 const USERS: (User & { role: User['role'] })[] = [
@@ -12,67 +14,16 @@ const USERS: (User & { role: User['role'] })[] = [
 ]
 // Preview only: credentials remain in this tab's memory, never in browser storage or responses.
 const passwords = new Map(USERS.map(user => [user.id, DEMO_PASSWORD]))
-const FIRST = ['Camila', 'Daniel', 'Elena', 'Gabriel', 'Isabel', 'Julian', 'Lucia', 'Mateo', 'Nadia', 'Omar', 'Sofia', 'Tomas', 'Valeria', 'Xavier', 'Ana', 'Bruno', 'Carla', 'Diego', 'Eva', 'Felix']
-const LAST = ['Acosta', 'Benitez', 'Castillo', 'Delgado', 'Espinoza', 'Fernandez', 'Garcia', 'Herrera', 'Iglesias', 'Jimenez', 'Lopez', 'Morales', 'Navarro', 'Ortiz', 'Perez', 'Quintero', 'Rivera', 'Sanchez', 'Torres', 'Vega']
-const STATUSES: Visit['status'][] = ['scheduled', 'arrived', 'missed', 'cancelled']
-const REASONS = ['vaccine', 'bloodwork', 'routine checkup']
-const ASSIGNMENTS: (number | null)[] = [null, 2, 3, 4]
-
-function pick<T>(list: readonly T[], n: number): T {
-  return list[n % list.length] as T
+// Use the reviewed, credential-free synthetic fixture instead of a second random population.
+const fixture = {
+  patients: seed.patients.map(p => ({ ...p, medication_collection_status: 'not_collected', medications_reported_on: null, medications_updated_at: null, medications_updated_by_user_id: null })) as PatientProfile[],
+  visits: structuredClone(seed.visits) as Visit[],
 }
-
-function buildFixture() {
-  let seed = 20261001
-  const next = () => {
-    // mulberry32: small deterministic PRNG for repeatable synthetic data
-    seed = (seed + 0x6d2b79f5) | 0
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) >>> 8
-  }
-  const patients: Patient[] = []
-  const visits: Visit[] = []
-  for (let id = 1; id <= 64; id += 1) {
-    // Patient 1 and its first visit match reference/examples.json exactly (assigned to user 3, Jacob).
-    const patient: Patient = id === 1
-      ? { id: 1, first_name: 'Camila', last_name: 'Herrera', birth_date: '1989-06-14', assigned_volunteer_id: 3 }
-      : {
-          id,
-          first_name: pick(FIRST, next()),
-          last_name: pick(LAST, next()),
-          birth_date: `${1960 + (next() % 37)}-${String(1 + (next() % 12)).padStart(2, '0')}-${String(1 + (next() % 28)).padStart(2, '0')}`,
-          assigned_volunteer_id: pick(ASSIGNMENTS, next()),
-        }
-    patients.push(patient)
-    const count = id === 1 ? 1 : next() % 4
-    for (let v = 0; v < count; v += 1) {
-      const visitId = visits.length + 1
-      if (id === 1) {
-        visits.push({ id: visitId, patient_id: 1, recorded_by_user_id: 3, scheduled_at: '2026-10-07T16:45-04:00', status: 'scheduled', reason: 'routine checkup' })
-        continue
-      }
-      const day = 1 + (next() % 7)
-      const hour = 8 + (next() % 9)
-      const minute = pick([0, 15, 30, 45], next())
-      visits.push({
-        id: visitId,
-        patient_id: id,
-        recorded_by_user_id: patient.assigned_volunteer_id ?? 1,
-        scheduled_at: `2026-10-0${day}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}-04:00`,
-        status: pick(STATUSES, next()),
-        reason: pick(REASONS, next()),
-      })
-    }
-  }
-  visits.sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at) || a.id - b.id)
-  return { patients, visits }
-}
-
-const fixture = buildFixture()
+const contacts: Contact[] = []
+const medicationReports = new Map<number, MedicationCollection>()
 // In-memory state for this browser tab only (mirrors backend memory: lost on reload).
 let session: { token: string; user: User } | null = null
-const exports = new Map<string, { token: string }>()
+const exports = new Map<string, { token: string; snapshot: unknown }>()
 const logs: AccessLogPage['items'] = []
 
 function wait<T>(value: () => T, signal?: AbortSignal | null): Promise<T> {
@@ -121,7 +72,66 @@ function visible(user: User): Patient[] {
   return user.role === 'manager' ? fixture.patients : fixture.patients.filter((p) => p.assigned_volunteer_id === user.id)
 }
 
+function patientAccess(id: number, event: string, action: string) {
+  const metadata = { patient_id: id }
+  const user = requireUser(event, action, metadata)
+  const patient = fixture.patients.find(row => row.id === id)
+  if (!patient) fail(event, action, 404, 'Patient not found', metadata)
+  if (user.role !== 'manager' && patient.assigned_volunteer_id !== user.id) fail(event, action, 403, 'Patient not assigned to user', metadata)
+  return { patient, user }
+}
+function visitRows(user: User, query: URLSearchParams): WorkspaceVisit[] {
+  const start = query.get('start_date'), end = query.get('end_date'), status = query.get('status')
+  if (start && end && start > end) throw new ApiError('Start date must not follow end date', 422)
+  const patients = visible(user)
+  return fixture.visits.flatMap(visit => {
+    const patient = patients.find(row => row.id === visit.patient_id)
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(visit.scheduled_at))
+    return !patient || (start && day < start) || (end && day > end) || (status && visit.status !== status) ? [] : [{ ...visit, patient_first_name: patient.first_name, patient_last_name: patient.last_name, assigned_volunteer_id: patient.assigned_volunteer_id }]
+  }).sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id - b.id)
+}
+function storeContact(id: number, values: ContactInput, old?: Contact): Contact {
+  const { user } = patientAccess(id, 'contact', old ? 'update_contact' : 'create_contact')
+  const stamp = new Date().toISOString()
+  return { ...values, id: old?.id ?? Math.max(0, ...contacts.map(row => row.id)) + 1, patient_id: id, created_at: old?.created_at ?? stamp, updated_at: stamp, created_by_user_id: old?.created_by_user_id ?? user.id, updated_by_user_id: user.id }
+}
+function storeMedications(id: number, payload: MedicationInputCollection): MedicationCollection {
+  const { user, patient } = patientAccess(id, 'medication', 'save_medications')
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
+  if (payload.collection_status === 'not_collected' ? payload.items.length || payload.reported_on : !payload.reported_on || payload.reported_on > day || (!!payload.items.length !== (payload.collection_status === 'medications_reported'))) throw new ApiError('Reported medication state must match the list contents', 422)
+  if (payload.items.length > 100 || payload.items.some(row => !row.medication_name.trim())) throw new ApiError('Invalid medication list', 422)
+  const stamp = new Date().toISOString()
+  const value: MedicationCollection = { ...structuredClone(payload), updated_at: stamp, updated_by_user_id: user.id, items: payload.items.map((item, index) => ({ ...item, id: index + 1, patient_id: id, recorded_at: stamp, recorded_by_user_id: user.id })) }
+  medicationReports.set(id, value)
+  Object.assign(patient, { medication_collection_status: value.collection_status, medications_reported_on: value.reported_on, medications_updated_at: stamp, medications_updated_by_user_id: user.id })
+  log('medication', 'save_medications', 200, { patient_id: id })
+  return structuredClone(value)
+}
+
 export const mockApi: ClinicApi = {
+  contacts: id => wait(() => { patientAccess(id, 'contact', 'list_contacts'); log('contact', 'list_contacts', 200, { patient_id: id }); return { items: structuredClone(contacts.filter(row => row.patient_id === id)) } }),
+  createContact: (id, payload) => wait(() => { const row = storeContact(id, payload); contacts.push(row); log('contact', 'create_contact', 201, { patient_id: id }); return structuredClone(row) }),
+  updateContact: (id, contactId, payload) => wait(() => {
+    patientAccess(id, 'contact', 'update_contact')
+    const index = contacts.findIndex(row => row.id === contactId && row.patient_id === id)
+    if (index < 0) fail('contact', 'update_contact', 404, 'Contact not found for patient', { patient_id: id })
+    contacts[index] = storeContact(id, payload, contacts[index]); log('contact', 'update_contact', 200, { patient_id: id }); return structuredClone(contacts[index]!)
+  }),
+  deleteContact: (id, contactId) => wait(() => {
+    patientAccess(id, 'contact', 'delete_contact')
+    const index = contacts.findIndex(row => row.id === contactId && row.patient_id === id)
+    if (index < 0) fail('contact', 'delete_contact', 404, 'Contact not found for patient', { patient_id: id })
+    contacts.splice(index, 1); log('contact', 'delete_contact', 204, { patient_id: id })
+  }),
+  medications: id => wait(() => { patientAccess(id, 'medication', 'view_medications'); log('medication', 'view_medications', 200, { patient_id: id }); return structuredClone(medicationReports.get(id) ?? { collection_status: 'not_collected', reported_on: null, items: [], updated_at: null, updated_by_user_id: null }) }),
+  saveMedications: (id, payload) => wait(() => storeMedications(id, payload)),
+  visits: query => wait(() => { const user = requireUser('visit', 'list_visits'); const rows = visitRows(user, query); const page = Number(query.get('page') ?? 1); log('visit', 'list_visits', 200); return { total: rows.length, page, items: structuredClone(rows.slice((page - 1) * 20, page * 20)) } }),
+  overview: date => wait(() => {
+    const user = requireUser('overview', 'view_overview')
+    const rows = visitRows(user, new URLSearchParams({ start_date: date, end_date: date }))
+    log('overview', 'view_overview', 200)
+    return { date, timezone: 'America/New_York', patient_count: visible(user).length, visit_count: rows.length, status_counts: { scheduled: rows.filter(row => row.status === 'scheduled').length, arrived: rows.filter(row => row.status === 'arrived').length, missed: rows.filter(row => row.status === 'missed').length, cancelled: rows.filter(row => row.status === 'cancelled').length }, items: structuredClone(rows.slice(0, 5)) }
+  }),
   login: (username, password) => wait(() => {
     const user = USERS.find((u) => u.username === username.trim().toLowerCase())
     if (!user || !user.is_active || password !== passwords.get(user.id)) {
@@ -193,7 +203,7 @@ export const mockApi: ClinicApi = {
     if (user.role !== 'manager' && 'assigned_volunteer_id' in payload) fail('patient', 'create', 403, 'Only managers can set volunteer assignments')
     const assignment = user.role === 'manager' ? payload.assigned_volunteer_id ?? null : user.id
     if (assignment !== null && !USERS.some(u => u.id === assignment && u.role === 'volunteer' && u.is_active)) fail('patient', 'create', 422, 'Assigned user must be an active volunteer')
-    const patient: Patient = { ...payload, first_name: payload.first_name.trim(), last_name: payload.last_name.trim(), id: Math.max(0, ...fixture.patients.map(p => p.id)) + 1, assigned_volunteer_id: assignment }
+    const patient: PatientProfile = { medication_collection_status: 'not_collected', medications_reported_on: null, medications_updated_at: null, medications_updated_by_user_id: null, ...payload, first_name: payload.first_name.trim(), last_name: payload.last_name.trim(), id: Math.max(0, ...fixture.patients.map(p => p.id)) + 1, assigned_volunteer_id: assignment }
     fixture.patients.push(patient)
     log('patient', 'create', 201, { patient_id: patient.id })
     return patient
@@ -238,9 +248,9 @@ export const mockApi: ClinicApi = {
     const user = requireUser('export', 'create')
     if (user.role !== 'manager') fail('export', 'create', 403, 'Manager role required')
     const id = crypto.randomUUID().replace(/-/g, '')
-    exports.set(id, { token: session!.token })
+    exports.set(id, { token: session!.token, snapshot: structuredClone({ patients: fixture.patients, visits: fixture.visits, contacts, medications: [...medicationReports.values()].flatMap(report => report.items) }) })
     log('export', 'create', 201)
-    return { id, patient_count: fixture.patients.length, visit_count: fixture.visits.length, view_url: `/api/exports/${id}` }
+    return { id, patient_count: fixture.patients.length, visit_count: fixture.visits.length, contact_count: contacts.length, medication_count: [...medicationReports.values()].reduce((sum, report) => sum + report.items.length, 0), view_url: `/api/exports/${id}` }
   }),
   export: (id) => wait(() => {
     const user = requireUser('export', 'view')
@@ -248,7 +258,7 @@ export const mockApi: ClinicApi = {
     const item = exports.get(id)
     if (!item || item.token !== session!.token) fail('export', 'view', 404, 'Export not found')
     log('export', 'view', 200)
-    return { patients: fixture.patients, visits: [...fixture.visits].sort((a, b) => a.id - b.id) }
+    return structuredClone(item.snapshot)
   }),
   accessLogs: (query, signal) => wait((): AccessLogPage => {
     if (!session) throw new ApiError('Sign in required', 401)

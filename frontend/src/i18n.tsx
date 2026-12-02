@@ -27,7 +27,7 @@ export function message(text: string): string {
   if (translations[text]) return translations[text]
   // API validation describes field names separately from values; never translate submitted data.
   const issues = text.split('. ')
-  if (issues.every(issue => /^(first_name|last_name|birth_date|assigned_volunteer_id|username|password|scheduled_at|reason|status|Patient): /.test(issue))) {
+  if (issues.every(issue => /^[a-zA-Z_][a-zA-Z_0-9 ]*: /.test(issue))) {
     return issues.map(issue => {
       const separator = issue.indexOf(': ')
       const field = issue.slice(0, separator)
@@ -36,7 +36,7 @@ export function message(text: string): string {
       const explanation = translations[detail] ?? (length
         ? t(length[1] === 'at least' ? 'Use at least {count} characters' : 'Use at most {count} characters', { count: length[2] ?? '' })
         : t('Invalid value'))
-      return `${t(field)}: ${explanation}`
+      return `${field.split(' ').map(part => /^\d+$/.test(part) ? String(Number(part) + 1) : t(part)).join(' ')}: ${explanation}`
     }).join('. ')
   }
   for (const key of Object.keys(translations)) {

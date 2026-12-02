@@ -1,12 +1,14 @@
 import { t, message } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CircleAlert, LoaderCircle, Save } from 'lucide-react'
-import { api, ApiError, type Patient, type PatientInput, type User, type Volunteer } from './api'
+import { api, ApiError, type PatientProfile, type PatientInput, type User, type Volunteer } from './api'
+import { useUnsavedChanges } from './navigation'
+import { today } from './ui'
 
 export default function PatientForm({ patient, user, onSaved, onCancel, onExpired, onBusy }: {
-  patient: Patient | null
+  patient: PatientProfile | null
   user: User
-  onSaved: (patient: Patient) => void
+  onSaved: (patient: PatientProfile) => void
   onCancel: () => void
   onExpired: () => void
   onBusy: (busy: boolean) => void
@@ -15,6 +17,11 @@ export default function PatientForm({ patient, user, onSaved, onCancel, onExpire
   const [lastName, setLastName] = useState(patient?.last_name ?? '')
   const [birthDate, setBirthDate] = useState(patient?.birth_date ?? '')
   const [assignment, setAssignment] = useState(patient?.assigned_volunteer_id?.toString() ?? '')
+  const [contact, setContact] = useState({ phone_number: patient?.phone_number ?? '', email: patient?.email ?? '', address_line_1: patient?.address_line_1 ?? '', address_line_2: patient?.address_line_2 ?? '', city: patient?.city ?? '', state: patient?.state ?? 'FL', postal_code: patient?.postal_code ?? '' })
+  const [saved, setSaved] = useState(false)
+  const values = JSON.stringify([firstName, lastName, birthDate, assignment, contact])
+  const initial = useRef(values)
+  useUnsavedChanges(!saved && values !== initial.current)
   const [volunteers, setVolunteers] = useState<Volunteer[]>([])
   const [directoryLoading, setDirectoryLoading] = useState(user.role === 'manager')
   const [directoryError, setDirectoryError] = useState('')
@@ -48,13 +55,14 @@ export default function PatientForm({ patient, user, onSaved, onCancel, onExpire
       setError('Enter a first and last name. Names cannot contain only spaces.')
       return
     }
-    const payload: PatientInput = { first_name: firstName.trim(), last_name: lastName.trim(), birth_date: birthDate }
+    const payload: PatientInput = { first_name: firstName.trim(), last_name: lastName.trim(), birth_date: birthDate, ...contact, email: contact.email.trim() || null, address_line_2: contact.address_line_2.trim() || null }
     if (isManager) payload.assigned_volunteer_id = assignment ? Number(assignment) : null
     submitting.current = true
     setBusy(true)
     onBusy(true)
     try {
       const saved = patient ? await api.updatePatient(patient.id, payload) : await api.createPatient(payload)
+      setSaved(true)
       onSaved(saved)
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) onExpired()
@@ -69,7 +77,7 @@ export default function PatientForm({ patient, user, onSaved, onCancel, onExpire
   return (
     <form onSubmit={submit} aria-label={patient ? t("Edit patient") : t("New patient")} className="space-y-5 px-5 py-6 sm:px-6">
       <div>
-        <h2 id="patient-panel-title" className="text-xl font-semibold text-[#18302e]">{patient ? t("Edit patient") : t("New patient")}</h2>
+        <h2 id="patient-panel-title" className="text-xl font-semibold text-[#102a36]">{patient ? t("Edit patient") : t("New patient")}</h2>
         <p className="mt-1 text-sm text-slate-500">{patient ? t("Update patient details and save your changes.") : t("Add a patient to the clinic records.")}</p>
       </div>
       <fieldset disabled={busy} className="space-y-5">
@@ -77,7 +85,16 @@ export default function PatientForm({ patient, user, onSaved, onCancel, onExpire
           <label className="block text-sm font-medium">{t("First name")}<input ref={firstInput} className="field mt-1.5" autoComplete="off" required maxLength={100} value={firstName} onChange={e => setFirstName(e.target.value)} /></label>
           <label className="block text-sm font-medium">{t("Last name")}<input className="field mt-1.5" autoComplete="off" required maxLength={100} value={lastName} onChange={e => setLastName(e.target.value)} /></label>
         </div>
-        <label className="block text-sm font-medium">{t("Date of birth")}<input type="date" className="field mt-1.5" required max={new Date().toISOString().slice(0, 10)} value={birthDate} onChange={e => setBirthDate(e.target.value)} /></label>
+        <label className="block text-sm font-medium">{t("Date of birth")}<input type="date" className="field mt-1.5" required max={today()} value={birthDate} onChange={e => setBirthDate(e.target.value)} /></label>
+        <h3 className="section-heading">{t('Contact information')}</h3>
+        <p className="muted text-sm">{t('Required fields are marked *. US phone numbers and addresses only.')}</p>
+        <div className="form-grid">
+          {([
+            ['phone_number', 'Phone number', true, 'tel', 30], ['email', 'Email address (optional)', false, 'email', 254],
+            ['address_line_1', 'Street address', true, 'text', 150], ['address_line_2', 'Apartment or unit (optional)', false, 'text', 150],
+            ['city', 'City', true, 'text', 100], ['state', 'State', true, 'text', 2], ['postal_code', 'ZIP code', true, 'text', 10],
+          ] as const).map(([key, label, required, type, max]) => <label key={key}>{t(label)}{required && ' *'}<input className="field mt-1.5" type={type} required={required} maxLength={max} pattern={key === 'postal_code' ? '[0-9]{5}(-[0-9]{4})?' : key === 'state' ? '[A-Za-z]{2}' : undefined} value={contact[key]} onChange={e => setContact({ ...contact, [key]: e.target.value })} /></label>)}
+        </div>
         {isManager ? (
           <div>
             <label className="block text-sm font-medium">{t("Assigned volunteer")}

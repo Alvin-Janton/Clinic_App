@@ -1,5 +1,7 @@
 # Patient records redesign - change notes
 
+Historical attribution only: the sidebar, Miami palette, full patient profiles, collection forms, and 24-patient mock introduced in December 2026 supersede the layout and mock population described below. See the repository README for current navigation and behavior.
+
 This records the initial Lovable redesign. The application has since gained patient, visit, and volunteer management; see the repository README for current behavior and setup.
 
 ## Changed files
