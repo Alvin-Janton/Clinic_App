@@ -1,0 +1,95 @@
+diff --git a/README.md b/README.md
+index cf86b3a..8a80acd 100644
+--- a/README.md
++++ b/README.md
+@@ -4,7 +4,7 @@
+ 
+ This local showcase application uses synthetic data to demonstrate patient creation and editing, volunteer assignments, visit creation and status updates, volunteer account management, manager-only JSON exports, and access logging. The React frontend connects to a FastAPI backend with SQLite storage. Volunteers can manage only their assigned patients; managers control assignments, accounts, exports, and log review.
+ 
+-The **English / Español** toggle on the login page and workspace header switches interface labels, notices, common errors, and displayed dates without clearing forms or changing permissions. The browser remembers the preference using `localStorage` (`clinic-language`); open tabs on the same site also follow changes. Names, usernames, passwords, entered visit reasons, and exported JSON stay as written. Spanish interface copy lives in `frontend/src/translations.es.json`; browser-provided date pickers and native validation popups may follow the browser or operating system language.
++The **English / Español** toggle on the login page and workspace header switches interface labels, notices, common errors, and displayed dates without clearing forms or changing permissions. The browser remembers the preference using `localStorage` (`clinic-language`); open tabs on the same site also follow changes. Names, usernames, passwords, custom visit reasons, and exported JSON stay as written. The standard visit reasons vaccine, bloodwork, and routine checkup have Spanish display labels across Overview, Visits, and patient profiles; stored values and form submissions remain unchanged. Spanish interface copy lives in `frontend/src/translations.es.json`; browser-provided date pickers and native validation popups may follow the browser or operating system language.
+ 
+ ## Data
+ 
+diff --git a/frontend/src/Visits.tsx b/frontend/src/Visits.tsx
+index 7211e03..9faf1ac 100644
+--- a/frontend/src/Visits.tsx
++++ b/frontend/src/Visits.tsx
+@@ -1,4 +1,4 @@
+-import { t, message, locale } from './i18n'
++import { t, message, locale, visitReasonLabel } from './i18n'
+ import { useEffect, useRef, useState, type FormEvent } from 'react'
+ import { CalendarDays, Check, CircleAlert, LoaderCircle, Plus, Save } from 'lucide-react'
+ import { api, ApiError, type Patient, type User, type Visit } from './api'
+@@ -129,7 +129,7 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
+             <span aria-hidden="true" className={`absolute left-0 top-1.5 size-2.5 rounded-full ring-4 ring-white ${style.dot}`} />
+             <div className="rounded-md border border-slate-200 bg-white p-3.5">
+               <div className="flex flex-wrap items-start justify-between gap-2">
+-                <p className="min-w-0 break-words text-sm font-semibold text-[#102a36]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visit.reason}</p>
++                <p className="min-w-0 break-words text-sm font-semibold text-[#102a36]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visitReasonLabel(visit.reason)}</p>
+                 <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>{t(titleCase(visit.status))}</span>
+               </div>
+               <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><CalendarDays aria-hidden="true" size={13} className="shrink-0" /><time dateTime={visit.scheduled_at}>{new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York', timeZoneName: 'short' }).format(new Date(visit.scheduled_at))}</time></p>
+diff --git a/frontend/src/Workspaces.tsx b/frontend/src/Workspaces.tsx
+index aaf327f..56ea7d7 100644
+--- a/frontend/src/Workspaces.tsx
++++ b/frontend/src/Workspaces.tsx
+@@ -1,12 +1,12 @@
+ import { useEffect, useState } from 'react'
+ import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, Plus, UsersRound } from 'lucide-react'
+ import { api, type Overview, type VisitPage, type WorkspaceVisit } from './api'
+-import { t } from './i18n'
++import { t, visitReasonLabel } from './i18n'
+ import { Link, useNavigation } from './navigation'
+ import { Badge, dateLabel, ErrorNotice, errorText, Loading, PageTitle, statuses, timeLabel, titleCase, today } from './ui'
+ 
+ function VisitTable({ items }: { items: WorkspaceVisit[] }) {
+-  return <div className="table-scroll"><table className="data-table"><thead><tr>{['Patient', 'Visit date and time', 'Reason for visit', 'Visit status', ''].map((label, index) => <th key={index}>{t(label)}</th>)}</tr></thead><tbody>{items.map(visit => <tr key={visit.id}><td><Link className="patient-link" to={`/patients/${visit.patient_id}?tab=visits`}><strong>{visit.patient_first_name} {visit.patient_last_name}</strong></Link></td><td><time dateTime={visit.scheduled_at}>{timeLabel(visit.scheduled_at)}</time></td><td>{visit.reason}</td><td><Badge status={visit.status} /></td><td><Link className="text-link" to={`/patients/${visit.patient_id}?tab=visits`}>{t('Manage visit')}<ArrowUpRight size={14} /></Link></td></tr>)}</tbody></table></div>
++  return <div className="table-scroll"><table className="data-table"><thead><tr>{['Patient', 'Visit date and time', 'Reason for visit', 'Visit status', ''].map((label, index) => <th key={index}>{t(label)}</th>)}</tr></thead><tbody>{items.map(visit => <tr key={visit.id}><td><Link className="patient-link" to={`/patients/${visit.patient_id}?tab=visits`}><strong>{visit.patient_first_name} {visit.patient_last_name}</strong></Link></td><td><time dateTime={visit.scheduled_at}>{timeLabel(visit.scheduled_at)}</time></td><td>{visitReasonLabel(visit.reason)}</td><td><Badge status={visit.status} /></td><td><Link className="text-link" to={`/patients/${visit.patient_id}?tab=visits`}>{t('Manage visit')}<ArrowUpRight size={14} /></Link></td></tr>)}</tbody></table></div>
+ }
+ export function OverviewPage() {
+   const { path, navigate } = useNavigation()
+diff --git a/frontend/src/i18n.tsx b/frontend/src/i18n.tsx
+index f46bb56..9e3118e 100644
+--- a/frontend/src/i18n.tsx
++++ b/frontend/src/i18n.tsx
+@@ -21,6 +21,12 @@ export function t(key: string, values: Record<string, string | number> = {}): st
+   return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => String(values[name] ?? placeholder))
+ }
+ 
++// Translate only the three standard demo reasons for display; keep free text and API values intact.
++export function visitReasonLabel(reason: string): string {
++  const key = reason.trim().toLowerCase()
++  return language === 'es' && ['vaccine', 'bloodwork', 'routine checkup'].includes(key) ? t(key) : reason
++}
++
+ // Notices are stored as English keys so changing language also updates existing notices.
+ export function message(text: string): string {
+   if (language === 'en') return text
+diff --git a/frontend/src/translations.es.json b/frontend/src/translations.es.json
+index 481b73f..2a1aeff 100644
+--- a/frontend/src/translations.es.json
++++ b/frontend/src/translations.es.json
+@@ -1,4 +1,7 @@
+ {
++  "vaccine": "vacuna",
++  "bloodwork": "análisis de sangre",
++  "routine checkup": "chequeo de rutina",
+   "Health Clinic": "Clínica de salud",
+   "Staff sign in": "Acceso del personal",
+   "Username": "Nombre de usuario",
+diff --git a/logs.md b/logs.md
+index cdbbc78..c9506fa 100644
+--- a/logs.md
++++ b/logs.md
+@@ -18,3 +18,10 @@
+ - Key changes: Navy/teal/aqua/pink Miami design tokens, responsive persistent sidebar/mobile drawer, expanded required patient contact/address fields, full profiles with four tabs, related-person CRUD/confirmation, staged atomic current-medication reporting with explicit collection states/date/recorder metadata and unverified labeling, scoped overview/date shortcuts and visit filters, expanded export counts, new log labels/filters, shared History API navigation/edit guards, protected-request access-loss handling, and preview data derived from the reviewed 24-patient fixture. No new dependencies or backend behavior changes.
+ - Tests or verification performed: 64 backend tests passed on temporary databases (one pre-existing Starlette/httpx deprecation warning); TypeScript and Vite production build passed. Browser-tested the real FastAPI service using a disposable SQLite copy: manager patient creation/assignment, Spanish draft preservation, contact creation/edit/removal, medication persistence after reload, explicit empty-list rejection and none-reported save, log medication filtering/labels, assigned volunteer scope/status update, unauthorized direct profile denial, browser Back cancellation/confirmation, expanded export viewing, and automatic export-tab refresh to Sign in required on logout. Inspected desktop and 390px mobile Spanish layout/drawer and keyboard-focused navigation; checked preview medication workflow and absence of browser console errors. All literal interface translation keys have Spanish entries. git diff --check passed.
+ - Notes (no secrets): Working data remains four staff, 24 patients, 36 visits, empty contacts/medications and empty logs. The fixture/database were not reset or edited; browser-test changes were confined to a temporary copy. Temporary backend and both Vite servers stopped; no listening processes left on their test ports. Dates default to Eastern today with an explicit historical demo-date shortcut. No clinical verification/history, prescribing, production hosting, or compliance claim. Preview remains tab-local and does not replace backend validation/security testing; medication saves remain last-successful-save-wins. Browser-native dates/validation can follow operating-system language. Historical Lovable attribution preserved.
++
++### 2026-12-02 - Translate standard visit reasons
++- Goal: Make standard visit reasons follow the English/Espanol toggle across all visit displays.
++- Files changed: frontend/src/i18n.tsx, translations.es.json, Visits.tsx, Workspaces.tsx, README.md, logs.md; visit-reason-translation.patch for review.
++- Key changes: Shared display-only mapping for vaccine, bloodwork, and routine checkup, including case/whitespace variants. English preserves original text; Spanish uses the standard translated label. Custom reasons, editable form content, API submissions, database values, and JSON exports stay unchanged.
++- Tests or verification performed: TypeScript and Vite production build; diff whitespace check. Confirmed the overview/global visit table and profile timeline both use the shared formatter and save payloads still use the original reason.
++- Notes (no secrets): No backend, schema, fixture, permission, or database changes; no servers started.

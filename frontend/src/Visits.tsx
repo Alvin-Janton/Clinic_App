@@ -1,4 +1,4 @@
-import { t, message, locale } from './i18n'
+import { t, message, locale, visitReasonLabel } from './i18n'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { CalendarDays, Check, CircleAlert, LoaderCircle, Plus, Save } from 'lucide-react'
 import { api, ApiError, type Patient, type User, type Visit } from './api'
@@ -129,7 +129,7 @@ export default function Visits({ patient, visits, user, onSaved, onExpired, onAc
             <span aria-hidden="true" className={`absolute left-0 top-1.5 size-2.5 rounded-full ring-4 ring-white ${style.dot}`} />
             <div className="rounded-md border border-slate-200 bg-white p-3.5">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <p className="min-w-0 break-words text-sm font-semibold text-[#102a36]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visit.reason}</p>
+                <p className="min-w-0 break-words text-sm font-semibold text-[#102a36]"><span className="font-medium text-slate-500">{t("Reason for visit:")} </span>{visitReasonLabel(visit.reason)}</p>
                 <span className={`shrink-0 rounded border px-2 py-0.5 text-xs font-semibold ${style.badge}`}>{t(titleCase(visit.status))}</span>
               </div>
               <p className="mt-2 flex items-center gap-1.5 text-xs text-slate-600"><CalendarDays aria-hidden="true" size={13} className="shrink-0" /><time dateTime={visit.scheduled_at}>{new Intl.DateTimeFormat(locale(), { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York', timeZoneName: 'short' }).format(new Date(visit.scheduled_at))}</time></p>

@@ -21,6 +21,12 @@ export function t(key: string, values: Record<string, string | number> = {}): st
   return text.replace(/\{(\w+)\}/g, (placeholder, name: string) => String(values[name] ?? placeholder))
 }
 
+// Translate only the three standard demo reasons for display; keep free text and API values intact.
+export function visitReasonLabel(reason: string): string {
+  const key = reason.trim().toLowerCase()
+  return language === 'es' && ['vaccine', 'bloodwork', 'routine checkup'].includes(key) ? t(key) : reason
+}
+
 // Notices are stored as English keys so changing language also updates existing notices.
 export function message(text: string): string {
   if (language === 'en') return text

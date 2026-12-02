@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, CalendarDays, ChevronLeft, ChevronRight, Plus, UsersRound } from 'lucide-react'
 import { api, type Overview, type VisitPage, type WorkspaceVisit } from './api'
-import { t } from './i18n'
+import { t, visitReasonLabel } from './i18n'
 import { Link, useNavigation } from './navigation'
 import { Badge, dateLabel, ErrorNotice, errorText, Loading, PageTitle, statuses, timeLabel, titleCase, today } from './ui'
 
 function VisitTable({ items }: { items: WorkspaceVisit[] }) {
-  return <div className="table-scroll"><table className="data-table"><thead><tr>{['Patient', 'Visit date and time', 'Reason for visit', 'Visit status', ''].map((label, index) => <th key={index}>{t(label)}</th>)}</tr></thead><tbody>{items.map(visit => <tr key={visit.id}><td><Link className="patient-link" to={`/patients/${visit.patient_id}?tab=visits`}><strong>{visit.patient_first_name} {visit.patient_last_name}</strong></Link></td><td><time dateTime={visit.scheduled_at}>{timeLabel(visit.scheduled_at)}</time></td><td>{visit.reason}</td><td><Badge status={visit.status} /></td><td><Link className="text-link" to={`/patients/${visit.patient_id}?tab=visits`}>{t('Manage visit')}<ArrowUpRight size={14} /></Link></td></tr>)}</tbody></table></div>
+  return <div className="table-scroll"><table className="data-table"><thead><tr>{['Patient', 'Visit date and time', 'Reason for visit', 'Visit status', ''].map((label, index) => <th key={index}>{t(label)}</th>)}</tr></thead><tbody>{items.map(visit => <tr key={visit.id}><td><Link className="patient-link" to={`/patients/${visit.patient_id}?tab=visits`}><strong>{visit.patient_first_name} {visit.patient_last_name}</strong></Link></td><td><time dateTime={visit.scheduled_at}>{timeLabel(visit.scheduled_at)}</time></td><td>{visitReasonLabel(visit.reason)}</td><td><Badge status={visit.status} /></td><td><Link className="text-link" to={`/patients/${visit.patient_id}?tab=visits`}>{t('Manage visit')}<ArrowUpRight size={14} /></Link></td></tr>)}</tbody></table></div>
 }
 export function OverviewPage() {
   const { path, navigate } = useNavigation()
