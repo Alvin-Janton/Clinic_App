@@ -145,6 +145,60 @@ def test_active_check_blocks_stale_session_even_without_endpoint_revocation(clin
     assert token not in app.state.sessions
 
 
+def test_reactivation_restores_login_and_assignments_without_reviving_sessions(clinic):
+    path, app, manager, volunteer, _ = clinic
+    original_token = volunteer.cookies.get(COOKIE_NAME)
+    own = volunteer.get("/api/records").json()["items"][0]
+    detail = manager.get(f"/api/records/{own['id']}").json()
+    with closing(connect(path)) as connection:
+        original_hash = connection.execute("SELECT password_hash FROM users WHERE id=2").fetchone()[0]
+    assert manager.post("/api/volunteers/2/deactivate").status_code == 200
+    assert volunteer.post("/api/login", json={"username": "elodie", "password": "password"}).status_code == 401
+    result = manager.post("/api/volunteers/2/reactivate")
+    assert result.status_code == 200
+    assert result.json()["is_active"] is True
+    assert "password_hash" not in result.text
+    assert manager.post("/api/volunteers/2/reactivate").json() == result.json()
+    assert original_token not in app.state.sessions
+    assert volunteer.get("/api/me").status_code == 401
+    assert volunteer.post("/api/login", json={"username": "elodie", "password": "password"}).status_code == 200
+    fresh_token = volunteer.cookies.get(COOKIE_NAME)
+    assert fresh_token != original_token
+    # Repeating activation of an already-active account must not interrupt its new session.
+    assert manager.post("/api/volunteers/2/reactivate").status_code == 200
+    assert fresh_token in app.state.sessions
+    assert volunteer.get(f"/api/records/{own['id']}").json() == detail
+    assert 2 in {row["id"] for row in manager.get("/api/volunteers").json()["items"]}
+    with closing(connect(path)) as connection:
+        assert connection.execute("SELECT password_hash FROM users WHERE id=2").fetchone()[0] == original_hash
+    with TestClient(create_app(path)) as restarted:
+        assert restarted.post("/api/login", json={"username": "elodie", "password": "password"}).status_code == 200
+
+
+def test_reactivation_permissions_and_attempt_logs(clinic):
+    path, _, manager, volunteer, anonymous = clinic
+    assert volunteer.post("/api/volunteers/3/reactivate").status_code == 403
+    assert anonymous.post("/api/volunteers/3/reactivate").status_code == 401
+    assert manager.post("/api/volunteers/1/reactivate").status_code == 400
+    assert manager.post("/api/volunteers/99999/reactivate").status_code == 404
+    assert manager.post("/api/volunteers/not-a-number/reactivate").status_code == 422
+    assert manager.post("/api/volunteers/3/deactivate").status_code == 200
+    assert manager.post("/api/volunteers/3/reactivate").status_code == 200
+    assert manager.post("/api/volunteers/3/reactivate").status_code == 200
+    query = "/api/access-logs?event_type=volunteer_account&action=reactivate_volunteer&order=oldest"
+    logs = manager.get(query).json()
+    assert [row["status_code"] for row in logs["items"]] == [403, 401, 400, 404, 422, 200, 200]
+    assert logs["items"][0]["user_id"] == 2
+    assert logs["items"][1]["user_id"] is None
+    assert logs["items"][-1]["target_user_id"] == 3
+    assert logs["items"][-1]["target_username"] == "jacob"
+    assert manager.get(query + "&outcome=success&user_id=1&target_user_id=3").json()["total"] == 2
+    assert volunteer.get("/api/access-logs?action=reactivate_volunteer").status_code == 403
+    with TestClient(create_app(path)) as restarted:
+        restarted.post("/api/login", json={"username": "andy", "password": "password"})
+        assert restarted.get(query).json()["total"] == 7
+
+
 def test_migration_preserves_existing_data_and_creates_backup(tmp_path, monkeypatch):
     path = tmp_path / "legacy.sqlite3"
     old_schema = seed.SCHEMA.replace(

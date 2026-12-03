@@ -198,6 +198,18 @@ export const mockApi: ClinicApi = {
     log('volunteer_account', 'deactivate_volunteer', 200, metadata)
     return { ...user }
   }),
+  reactivateVolunteer: id => wait(() => {
+    const metadata: LogMetadata = { target_user_id: id }
+    const manager = requireUser('volunteer_account', 'reactivate_volunteer', metadata)
+    if (manager.role !== 'manager') fail('volunteer_account', 'reactivate_volunteer', 403, 'Manager role required', metadata)
+    const user = USERS.find(user => user.id === id)
+    if (!user) fail('volunteer_account', 'reactivate_volunteer', 404, 'Volunteer not found', metadata)
+    metadata.target_username = user.username
+    if (user.role !== 'volunteer') fail('volunteer_account', 'reactivate_volunteer', 400, 'Only volunteer accounts can be reactivated', metadata)
+    user.is_active = true
+    log('volunteer_account', 'reactivate_volunteer', 200, metadata)
+    return { ...user }
+  }),
   createPatient: (payload) => wait(() => {
     const user = requireUser('patient', 'create')
     if (user.role !== 'manager' && 'assigned_volunteer_id' in payload) fail('patient', 'create', 403, 'Only managers can set volunteer assignments')

@@ -113,7 +113,9 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         is_account_create = path == "/api/volunteers" and request.method == "POST"
         is_account_deactivate = (len(parts) == 5 and parts[:3] == ["", "api", "volunteers"]
                                  and parts[4] == "deactivate" and request.method == "POST")
-        is_account = is_account_create or is_account_deactivate
+        is_account_reactivate = (len(parts) == 5 and parts[:3] == ["", "api", "volunteers"]
+                                 and parts[4] == "reactivate" and request.method == "POST")
+        is_account = is_account_create or is_account_deactivate or is_account_reactivate
         is_visit = (len(parts) >= 5 and parts[:3] == ["", "api", "records"]
                     and parts[4] == "visits" and request.method in ("POST", "PATCH"))
         if not (is_export or is_login or is_logout or is_records or is_patient or is_visit or is_account
@@ -151,7 +153,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
                 with closing(connect(database_path)) as connection, connection:
                     if is_account:
                         target_id = getattr(request.state, "target_user_id", None)
-                        if target_id is None and is_account_deactivate:
+                        if target_id is None and (is_account_deactivate or is_account_reactivate):
                             raw = parts[3]
                             if raw.isascii() and raw.isdecimal() and len(raw) <= 19:
                                 candidate = int(raw)
@@ -161,7 +163,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
                             "INSERT INTO volunteer_account_logs (occurred_at, user_id, action, status_code, "
                             "target_user_id, target_username) VALUES (?, ?, ?, ?, ?, ?)",
                             (occurred_at, getattr(request.state, "user_id", None),
-                             "create_volunteer" if is_account_create else "deactivate_volunteer", status_code,
+                             "create_volunteer" if is_account_create else "reactivate_volunteer" if is_account_reactivate else "deactivate_volunteer", status_code,
                              target_id, getattr(request.state, "target_username", None)),
                         )
                         return
@@ -229,7 +231,7 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
         anonymous: bool = False,
         outcome: Literal["success", "failure"] | None = None,
         action: Literal["create", "update", "view", "other", "login", "logout", "list",
-                        "create_visit", "update_visit_status", "create_volunteer", "deactivate_volunteer",
+                        "create_visit", "update_visit_status", "create_volunteer", "deactivate_volunteer", "reactivate_volunteer",
                         "list_contacts", "create_contact", "update_contact", "delete_contact",
                         "view_medications", "save_medications", "view_overview", "list_visits"] | None = None,
         event_type: Literal["export", "authentication", "patient", "volunteer_account", "contact", "medication", "overview", "visit"] | None = None,
@@ -392,6 +394,26 @@ def create_app(database_path: Path = DEFAULT_DB_PATH) -> FastAPI:
             connection.execute("UPDATE users SET is_active = 0 WHERE id = ?", (user_id,))
             row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
         revoke_sessions(user_id)
+        return public_user(row)
+
+    @app.post("/api/volunteers/{user_id}/reactivate")
+    def reactivate_volunteer(user_id: int, request: Request, identity: tuple[str, dict] = Depends(current_user)) -> dict:
+        if identity[1]["role"] != "manager":
+            raise HTTPException(status_code=403, detail="Manager role required")
+        with closing(connect(database_path)) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Volunteer not found")
+            request.state.target_user_id = row["id"]
+            request.state.target_username = row["username"]
+            if row["role"] != "volunteer":
+                raise HTTPException(status_code=400, detail="Only volunteer accounts can be reactivated")
+            was_inactive = not row["is_active"]
+            connection.execute("UPDATE users SET is_active = 1 WHERE id = ?", (user_id,))
+            row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        if was_inactive:
+            revoke_sessions(user_id)
         return public_user(row)
 
     def check_assignment(connection, volunteer_id: int | None):

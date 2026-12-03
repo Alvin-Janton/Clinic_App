@@ -159,6 +159,7 @@ const httpApi = {
   volunteers: (includeInactive = false, signal?: AbortSignal) => request<{ items: Volunteer[] }>(`/api/volunteers?include_inactive=${includeInactive}`, { signal: signal ?? null }),
   createVolunteer: (payload: VolunteerInput) => request<Volunteer>('/api/volunteers', { method: 'POST', body: JSON.stringify(payload) }),
   deactivateVolunteer: (id: number) => request<Volunteer>(`/api/volunteers/${id}/deactivate`, { method: 'POST' }),
+  reactivateVolunteer: (id: number) => request<Volunteer>(`/api/volunteers/${id}/reactivate`, { method: 'POST' }),
   createVisit: (patientId: number, payload: VisitInput) => request<Visit>(`/api/records/${patientId}/visits`, { method: 'POST', body: JSON.stringify(payload) }),
   updateVisitStatus: (patientId: number, visitId: number, status: Visit['status']) => request<Visit>(`/api/records/${patientId}/visits/${visitId}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   createExport: () => request<ExportResult>('/api/exports', { method: 'POST' }),

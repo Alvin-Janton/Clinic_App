@@ -371,5 +371,15 @@
   "reported_on": "Fecha de declaración",
   "medication_name": "Nombre del medicamento",
   "reported_dose": "Dosis declarada",
-  "reported_frequency": "Frecuencia declarada"
+  "reported_frequency": "Frecuencia declarada",
+  "Reactivate": "Reactivar",
+  "Reactivate {name}": "Reactivar a {name}",
+  "Confirm reactivation of {name}": "Confirmar reactivación de {name}",
+  "Reactivate {name}?": "¿Reactivar a {name}?",
+  "Reactivate account": "Reactivar cuenta",
+  "Reactivate volunteer": "Reactivar voluntario",
+  "Only volunteer accounts can be reactivated": "Solo se pueden reactivar cuentas de voluntarios",
+  "Unable to reactivate volunteer. Please try again.": "No se pudo reactivar el voluntario. Inténtelo de nuevo.",
+  "They can sign in again with their existing password and access their currently assigned patients. Previous sessions stay signed out.": "Podrá volver a iniciar sesión con su contraseña actual y acceder a los pacientes que tenga asignados. Las sesiones anteriores permanecerán cerradas.",
+  "{name} reactivated. They can sign in again with their existing password.": "Se reactivó a {name}. Podrá volver a iniciar sesión con su contraseña actual."
 }

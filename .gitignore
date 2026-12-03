@@ -11,3 +11,5 @@ frontend/node_modules/
 frontend/dist/
 frontend/*.tsbuildinfo
 clinic-lovable-one-page-test.zip
+# Local secrets written by `elevenlabs onboard`
+/.env
